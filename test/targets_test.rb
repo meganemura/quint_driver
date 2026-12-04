@@ -240,6 +240,33 @@ class TargetsTest < Minitest::Test
     end
   end
 
+  # ENV.update merges into the process's environment, no row and no file,
+  # so it is no save and no write after a check. A record's update in the
+  # same place is both.
+  def test_env_update_is_no_save_and_no_write
+    Dir.mktmpdir do |app|
+      write(app, "lib/turn.rb", <<~RUBY)
+        class Turn
+          def swap(saved)
+            return if @held
+
+            ENV.update(saved)
+          end
+
+          def keep(saved)
+            return if @held
+
+            record.update(saved)
+          end
+        end
+      RUBY
+
+      hits = QuintDriver::Targets.scan(app).map { [ _1.kind, _1.line ] }
+
+      assert_equal [ [ "unchecked-save", 11 ], [ "check-then-write", 11 ] ], hits
+    end
+  end
+
   # Each form the cache and deferred kinds name is a line of its own, so a
   # form the patterns lose fails here. The last line is no cache: the name
   # only ends in Rails.

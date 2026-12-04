@@ -26,13 +26,14 @@ module QuintDriver
       :code #: String
     )
 
-    SAVE = /\A\s*([@\w:.]+\.)?(save|update|create|destroy|update_attribute)([( ].*)?\z/ #: Regexp
+    # ENV.update merges into the environment of the process, no row.
+    SAVE = /\A\s*(?!ENV\.)([@\w:.]+\.)?(save|update|create|destroy|update_attribute)([( ].*)?\z/ #: Regexp
     # A save whose answer the line itself reads, as in `save or raise`.
     READ = /\s(or|and)\s|\|\||&&/ #: Regexp
     # A write to a file counts too: a lock or a cache on disk is checked and
     # written as a row is.
     FILE_WRITE = /\b(File|IO)\.(write|binwrite|link|symlink|rename|unlink|delete|truncate)\b|\bFile::(CREAT|EXCL|WRONLY|APPEND|TRUNC)\b|\bFileUtils\.(mv|move|cp|copy|rm|rm_f|rm_r|rm_rf|remove|touch|ln|ln_s|ln_sf|mkdir|mkdir_p|install)\b|\bDir\.(mkdir|rmdir|unlink|delete)\b/ #: Regexp
-    WRITE = Regexp.union(/\.(save|update|create|destroy|update_attribute|update_columns?|increment|decrement)!?(\(|\s|\z)|\A\s*(save|update)!?(\(|\s|\z)/, FILE_WRITE) #: Regexp
+    WRITE = Regexp.union(/(?<!\bENV)\.(save|update|create|destroy|update_attribute|update_columns?|increment|decrement)!?(\(|\s|\z)|\A\s*(save|update)!?(\(|\s|\z)/, FILE_WRITE) #: Regexp
     LOCK = /\block\b|\bwith_lock\b|\block!/ #: Regexp
     # An HTTP verb sent to a path or a URL, read on the line as written; the
     # line with strings blanked must still hold the call, so a comment does
