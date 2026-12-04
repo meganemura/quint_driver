@@ -279,6 +279,9 @@ class TargetsTest < Minitest::Test
         'Rails.cache.delete_matched("k")' => "cache",
         'Rails.cache.increment("k")' => "cache",
         'Rails.cache.decrement("k")' => "cache",
+        'Rails.cache.write_multi("k" => 1)' => "cache",
+        'Rails.cache.fetch_multi("k") { 1 }' => "cache",
+        'Rails.cache.delete_multi(["k"])' => "cache",
         "caches_page :show" => "cache",
         "caches_action :show" => "cache",
         "cache_page body, path" => "cache",
@@ -293,7 +296,12 @@ class TargetsTest < Minitest::Test
         "after_create_commit :refresh" => "deferred",
         "after_update_commit :refresh" => "deferred",
         "after_destroy_commit :refresh" => "deferred",
+        "after_save_commit :refresh" => "deferred",
         "later = RefreshJob.set(wait: 1.minute)" => "deferred",
+        "later = RefreshJob.set(queue: :low, wait_until: noon)" => "deferred",
+        "RefreshWorker.perform_async(post.id)" => "deferred",
+        "RefreshWorker.perform_in(5.minutes, post.id)" => "deferred",
+        "RefreshWorker.perform_at(noon, post.id)" => "deferred",
         'PageRails.cache.write("k", 1)' => nil
       }
       write(app, "app/models/post.rb", forms.keys.join("\n") + "\n")
