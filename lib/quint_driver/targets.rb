@@ -26,8 +26,8 @@ module QuintDriver
       :code #: String
     )
 
-    # ENV.update merges into the environment of the process, no row.
-    SAVE = /\A\s*(?!ENV\.)([@\w:.]+\.)?(save|update|create|destroy|update_attribute)([( ].*)?\z/ #: Regexp
+    # ENV.update merges into the environment of the process; it saves no row.
+    SAVE = /\A\s*(?!(?:\w*::)?ENV\.)([@\w:.]+\.)?(save|update|create|destroy|update_attribute)([( ].*)?\z/ #: Regexp
     # A save whose answer the line itself reads, as in `save or raise`.
     READ = /\s(or|and)\s|\|\||&&/ #: Regexp
     # A write to a file counts too: a lock or a cache on disk is checked and

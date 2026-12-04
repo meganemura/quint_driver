@@ -260,6 +260,8 @@ class TargetsTest < Minitest::Test
             return if @held
 
             ENV.update(saved)
+            ::ENV.update(saved)
+            Object::ENV.update(saved)
           end
 
           def keep(saved)
@@ -272,7 +274,7 @@ class TargetsTest < Minitest::Test
 
       hits = QuintDriver::Targets.scan(app).map { [ _1.kind, _1.line ] }
 
-      assert_equal [ [ "unchecked-save", 11 ], [ "check-then-write", 11 ] ], hits
+      assert_equal [ [ "unchecked-save", 13 ], [ "check-then-write", 13 ] ], hits
     end
   end
 

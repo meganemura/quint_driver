@@ -33,7 +33,7 @@ module QuintDriver
       def members: () -> [ :kind, :file, :line, :code ]
     end
 
-    # ENV.update merges into the environment of the process, no row.
+    # ENV.update merges into the environment of the process; it saves no row.
     SAVE: Regexp
 
     # A save whose answer the line itself reads, as in `save or raise`.
