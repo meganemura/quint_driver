@@ -46,6 +46,13 @@ module QuintDriver
 
     LOCK: Regexp
 
+    # An HTTP verb sent to a path or a URL, read on the line as written; the
+    # line with strings blanked must still hold the call, so a comment does
+    # not count.
+    PATH_CALL: Regexp
+
+    VERB_CALL: Regexp
+
     KINDS: Hash[String, Regexp]
 
     # A method with one of these names is called on many receivers that are

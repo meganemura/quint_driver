@@ -212,6 +212,34 @@ class TargetsTest < Minitest::Test
     end
   end
 
+  # An HTTP verb is an outside call when a client sends it or it names a
+  # path or a URL. The same verbs on a cache, a hash, ENV or ARGV change
+  # nothing outside the process.
+  def test_an_http_verb_is_outside_only_on_a_client_or_with_a_path
+    Dir.mktmpdir do |app|
+      calls = {
+        'conn.post("/charges", body)' => true,
+        'response = @http.get(url)' => true,
+        'client.delete(id)' => true,
+        'connection.put(path, json)' => true,
+        'HTTP.get(url)' => true,
+        'Shipper.patch("https://ship.example/v1/parcels", body)' => true,
+        'Rails.cache.delete("post-#{id}")' => false,
+        'force = argv.delete("--force")' => false,
+        'ENV.delete("HOLDFAST_TURN")' => false,
+        'attrs.delete("factory")' => false,
+        'session.delete(:return_to)' => false,
+        'params.get("q")' => false,
+        '# conn.post("/charges") is a comment' => false
+      }
+      write(app, "lib/calls.rb", calls.keys.join("\n") + "\n")
+
+      outside = QuintDriver::Targets.scan(app).select { _1.kind == "outside" }.map(&:code)
+
+      assert_equal calls.select { _2 }.keys, outside
+    end
+  end
+
   def test_a_directory_named_like_a_ruby_file_is_skipped
     Dir.mktmpdir do |app|
       write(app, "app/a.rb/keep", "")

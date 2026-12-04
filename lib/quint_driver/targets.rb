@@ -34,6 +34,11 @@ module QuintDriver
     FILE_WRITE = /\b(File|IO)\.(write|binwrite|link|symlink|rename|unlink|delete|truncate)\b|\bFile::(CREAT|EXCL|WRONLY|APPEND|TRUNC)\b|\bFileUtils\.(mv|move|cp|copy|rm|rm_f|rm_r|rm_rf|remove|touch|ln|ln_s|ln_sf|mkdir|mkdir_p|install)\b|\bDir\.(mkdir|rmdir|unlink|delete)\b/ #: Regexp
     WRITE = Regexp.union(/\.(save|update|create|destroy|update_attribute|update_columns?|increment|decrement)!?(\(|\s|\z)|\A\s*(save|update)!?(\(|\s|\z)/, FILE_WRITE) #: Regexp
     LOCK = /\block\b|\bwith_lock\b|\block!/ #: Regexp
+    # An HTTP verb sent to a path or a URL, read on the line as written; the
+    # line with strings blanked must still hold the call, so a comment does
+    # not count.
+    PATH_CALL = %r{\.(post|get|put|patch|delete)\(\s*["'](/|https?://)} #: Regexp
+    VERB_CALL = /\.(post|get|put|patch|delete)\(/ #: Regexp
     KINDS = {
       "transaction" => /\btransaction\b|\bwith_lock\b|\block!/,
       "rescue" => /\A\s*rescue\b/,
@@ -50,8 +55,12 @@ module QuintDriver
       # and delays that decide when and how often it runs.
       "deferred" => /\b(perform_later|perform_all_later|deliver_later|limits_concurrency|after_commit|after_create_commit|after_update_commit|after_destroy_commit)\b|\.set\(\s*wait/,
       # An outside call, or an error class of the app's own, which is how a
-      # service that calls out says it can fail.
-      "outside" => %r{Net::HTTP|Faraday|HTTParty|RestClient|\bClient\b|Api\b|_api\b|\.(post|get|put|patch|delete)\(\s*["'/]|broadcast|
+      # service that calls out says it can fail. An HTTP verb counts on a
+      # client's name alone: the same verbs on a cache, a hash or ENV change
+      # nothing outside the process. A verb whose first argument is a path
+      # or a URL counts too, through PATH_CALL, since a string is blanked here.
+      "outside" => %r{Net::HTTP|Faraday|HTTParty|RestClient|\bHTTP\b|\bClient\b|Api\b|_api\b|
+                      (?<![\w@$])@?(http|conn|connection|client)\.(post|get|put|patch|delete)\(|broadcast|
                       \A\s*class\s+[\w:]+\s*<\s*([\w:]*Error|StandardError|RuntimeError)\b}x
     }.freeze #: Hash[String, Regexp]
     # A method with one of these names is called on many receivers that are
@@ -84,7 +93,8 @@ module QuintDriver
           KINDS.filter_map do |kind, pattern|
             next if kind == "unchecked-save" && text.match?(READ)
 
-            Hit.new(kind, file, index + 1, lines[index].strip) if text.match?(pattern)
+            path_call = kind == "outside" && text.match?(VERB_CALL) && lines[index].match?(PATH_CALL)
+            Hit.new(kind, file, index + 1, lines[index].strip) if text.match?(pattern) || path_call
           end
         end
       end
