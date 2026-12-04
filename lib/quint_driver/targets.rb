@@ -35,11 +35,13 @@ module QuintDriver
     FILE_WRITE = /\b(File|IO)\.(write|binwrite|link|symlink|rename|unlink|delete|truncate)\b|\bFile::(CREAT|EXCL|WRONLY|APPEND|TRUNC)\b|\bFileUtils\.(mv|move|cp|copy|rm|rm_f|rm_r|rm_rf|remove|touch|ln|ln_s|ln_sf|mkdir|mkdir_p|install)\b|\bDir\.(mkdir|rmdir|unlink|delete)\b/ #: Regexp
     WRITE = Regexp.union(/(?<!\bENV)\.(save|update|create|destroy|update_attribute|update_columns?|increment|decrement)!?(\(|\s|\z)|\A\s*(save|update)!?(\(|\s|\z)/, FILE_WRITE) #: Regexp
     LOCK = /\block\b|\bwith_lock\b|\block!/ #: Regexp
-    # An HTTP verb sent to a path or a URL, read on the line as written; the
-    # line with strings blanked must still hold the call, so a comment does
-    # not count.
-    PATH_CALL = %r{\.(post|get|put|patch|delete)\(\s*["'](/|https?://)} #: Regexp
-    VERB_CALL = /\.(post|get|put|patch|delete)\(/ #: Regexp
+    # An HTTP verb sent to a path or a URL, read on the line as written. A
+    # cache key can start with a slash too, so a cache is no client.
+    PATH_CALL = %r{(?<!cache)\.(post|get|put|patch|delete)\(\s*["'](/|https?://)} #: Regexp
+    # The same call on the line with strings and comments blanked, at the
+    # byte where PATH_CALL found it, so a path call in a comment or a string
+    # does not count.
+    VERB_CALL = /\A\.(post|get|put|patch|delete)\(/ #: Regexp
     KINDS = {
       "transaction" => /\btransaction\b|\bwith_lock\b|\block!/,
       "rescue" => /\A\s*rescue\b/,
@@ -57,11 +59,13 @@ module QuintDriver
       "deferred" => /\b(perform_later|perform_all_later|deliver_later|limits_concurrency|after_commit|after_create_commit|after_update_commit|after_destroy_commit|after_save_commit|perform_async|perform_in|perform_at)\b|\.set\([^)]*\bwait(_until)?:/,
       # An outside call, or an error class of the app's own, which is how a
       # service that calls out says it can fail. An HTTP verb counts on a
-      # client's name alone: the same verbs on a cache, a hash or ENV change
-      # nothing outside the process. A verb whose first argument is a path
-      # or a URL counts too, through PATH_CALL, since a string is blanked here.
-      "outside" => %r{Net::HTTP|Faraday|HTTParty|RestClient|\bHTTP\b|\bClient\b|Api\b|_api\b|
-                      (?<![\w@$])@?(http|conn|connection|client)\.(post|get|put|patch|delete)\(|broadcast|
+      # client's name alone, such as conn or stripe_client: the same verbs
+      # on a cache, a hash or ENV change nothing outside the process. A verb
+      # whose first argument is a path or a URL counts too, through
+      # PATH_CALL, since a string is blanked here. HTTP is http.rb's client
+      # only as a receiver; URI::HTTP and HTTP::Error call nothing.
+      "outside" => %r{Net::HTTP|Faraday|HTTParty|RestClient|(?<![\w:])HTTP\.[a-z]|\bClient\b|Api\b|_api\b|
+                      (?<![A-Za-z0-9@$])@?(http|conn|connection|client)\.(post|get|put|patch|delete)\(|broadcast|
                       \A\s*class\s+[\w:]+\s*<\s*([\w:]*Error|StandardError|RuntimeError)\b}x
     }.freeze #: Hash[String, Regexp]
     # A method with one of these names is called on many receivers that are
@@ -94,12 +98,28 @@ module QuintDriver
           KINDS.filter_map do |kind, pattern|
             next if kind == "unchecked-save" && text.match?(READ)
 
-            path_call = kind == "outside" && text.match?(VERB_CALL) && lines[index].match?(PATH_CALL)
-            Hit.new(kind, file, index + 1, lines[index].strip) if text.match?(pattern) || path_call
+            outside_path = kind == "outside" && path_call?(lines[index], text)
+            Hit.new(kind, file, index + 1, lines[index].strip) if text.match?(pattern) || outside_path
           end
         end
       end
       hits + checked(sources) + dropped(hits, sources)
+    end
+
+    # Whether +line+ sends an HTTP verb to a path or a URL in code, not in a
+    # comment or a string: +code+ is the same line blanked, byte for byte.
+    #
+    # @rbs line: String
+    # @rbs code: String
+    # @rbs return: bool
+    def self.path_call?(line, code)
+      offset = 0
+      while (offset = line.byteindex(PATH_CALL, offset))
+        return true if code.byteslice(offset, code.bytesize).to_s.match?(VERB_CALL)
+
+        offset += 1
+      end
+      false
     end
 
     # The files ranked, each with its hits, as the `quint_driver targets`

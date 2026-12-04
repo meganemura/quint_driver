@@ -222,6 +222,9 @@ class TargetsTest < Minitest::Test
         'response = @http.get(url)' => true,
         'client.delete(id)' => true,
         'connection.put(path, json)' => true,
+        'http_client.post("charges", body)' => true,
+        'api_client.get("users/1")' => true,
+        '@stripe_client.post(url, body)' => true,
         'HTTP.get(url)' => true,
         'Shipper.patch("https://ship.example/v1/parcels", body)' => true,
         'Rails.cache.delete("post-#{id}")' => false,
@@ -230,6 +233,12 @@ class TargetsTest < Minitest::Test
         'attrs.delete("factory")' => false,
         'session.delete(:return_to)' => false,
         'params.get("q")' => false,
+        'reconnection.get(x)' => false,
+        'Rails.cache.delete("/posts/1")' => false,
+        'uri = URI::HTTP.build(host: host)' => false,
+        'rescue HTTP::Error => e' => false,
+        'params.get(:q) # see conn.post("/charges")' => false,
+        'puts("x.post(\'/charges\')"); params.get(:q)' => false,
         '# conn.post("/charges") is a comment' => false
       }
       write(app, "lib/calls.rb", calls.keys.join("\n") + "\n")

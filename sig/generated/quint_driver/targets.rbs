@@ -47,11 +47,13 @@ module QuintDriver
 
     LOCK: Regexp
 
-    # An HTTP verb sent to a path or a URL, read on the line as written; the
-    # line with strings blanked must still hold the call, so a comment does
-    # not count.
+    # An HTTP verb sent to a path or a URL, read on the line as written. A
+    # cache key can start with a slash too, so a cache is no client.
     PATH_CALL: Regexp
 
+    # The same call on the line with strings and comments blanked, at the
+    # byte where PATH_CALL found it, so a path call in a comment or a string
+    # does not count.
     VERB_CALL: Regexp
 
     KINDS: Hash[String, Regexp]
@@ -89,6 +91,14 @@ module QuintDriver
     # @rbs root: String
     # @rbs return: Array[Hit]
     def self.scan: (String root) -> Array[Hit]
+
+    # Whether +line+ sends an HTTP verb to a path or a URL in code, not in a
+    # comment or a string: +code+ is the same line blanked, byte for byte.
+    #
+    # @rbs line: String
+    # @rbs code: String
+    # @rbs return: bool
+    def self.path_call?: (String line, String code) -> bool
 
     # The files ranked, each with its hits, as the `quint_driver targets`
     # command prints them.
