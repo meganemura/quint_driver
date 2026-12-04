@@ -7,6 +7,7 @@
 - `quint_driver targets` no longer counts `ENV.update(...)` as an `unchecked-save` or as the write of a `check-then-write`: it changes the environment of the process, not a row or a file.
 - `quint_driver targets` marks `after_save_commit`, Sidekiq's `perform_async`, `perform_in` and `perform_at`, and a `set(...)` that names `wait:` or `wait_until:` after another option as `deferred`, and `Rails.cache.write_multi`, `fetch_multi` and `delete_multi` as `cache`. It missed them.
 - The skill says that held calls share `ENV`, `$stderr` and the other globals, so a driver whose held calls stand for separate processes swaps each one's values in and out around every step, and that `drop`, unlike a kill, closes no file and releases no `flock`, so the driver closes them.
+- The README and the skill say that the Hegel adapter's tests pass on hegeltest 0.5.2 as well as on 0.5.1, so an app that already pins 0.5.2 keeps its own line. They named 0.5.1 as a requirement.
 
 - The gem declares itself a [Rails Hyperdrive](https://github.com/rails-hyperdrive/rails-hyperdrive) companion in its metadata (`hyperdrive_targets: "*"`, `hyperdrive_artifacts: skill`). In a Rails app that bundles it, `bin/rails hyperdrive:init` installs the skill the gem ships to `.claude/skills/quint_driver/SKILL.md`.
 
