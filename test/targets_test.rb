@@ -240,6 +240,43 @@ class TargetsTest < Minitest::Test
     end
   end
 
+  # Each form the cache and deferred kinds name is a line of its own, so a
+  # form the patterns lose fails here. The last line is no cache: the name
+  # only ends in Rails.
+  def test_each_cache_and_deferred_form_is_a_hit_of_its_own
+    Dir.mktmpdir do |app|
+      forms = {
+        'Rails.cache.write("k", 1)' => "cache",
+        'Rails.cache.fetch("k") { 1 }' => "cache",
+        'Rails.cache.delete("k")' => "cache",
+        'Rails.cache.delete_matched("k")' => "cache",
+        'Rails.cache.increment("k")' => "cache",
+        'Rails.cache.decrement("k")' => "cache",
+        "caches_page :show" => "cache",
+        "caches_action :show" => "cache",
+        "cache_page body, path" => "cache",
+        "expire_page :show" => "cache",
+        "expire_action :show" => "cache",
+        "expire_fragment :row" => "cache",
+        "RefreshJob.perform_later(post)" => "deferred",
+        "ActiveJob.perform_all_later(jobs)" => "deferred",
+        "PostMailer.changed(post).deliver_later" => "deferred",
+        "limits_concurrency to: 1, key: :id" => "deferred",
+        "after_commit :refresh" => "deferred",
+        "after_create_commit :refresh" => "deferred",
+        "after_update_commit :refresh" => "deferred",
+        "after_destroy_commit :refresh" => "deferred",
+        "later = RefreshJob.set(wait: 1.minute)" => "deferred",
+        'PageRails.cache.write("k", 1)' => nil
+      }
+      write(app, "app/models/post.rb", forms.keys.join("\n") + "\n")
+
+      hits = QuintDriver::Targets.scan(app).map { [ _1.line, _1.kind ] }
+
+      assert_equal forms.values.each_with_index.filter_map { |kind, index| [ index + 1, kind ] if kind }, hits
+    end
+  end
+
   def test_a_directory_named_like_a_ruby_file_is_skipped
     Dir.mktmpdir do |app|
       write(app, "app/a.rb/keep", "")
