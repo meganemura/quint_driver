@@ -5,7 +5,7 @@ target :lib do
   signature "sig", "sig-deps"
   check "lib"
 
-  library "etc", "json", "open3", "shellwords", "tmpdir", "prism", "hegeltest"
+  library "etc", "fileutils", "json", "open3", "shellwords", "tmpdir", "prism", "hegeltest"
 
   # Steep reports a node it cannot type as UnexpectedError and skips the
   # rest of that node. The default level is hint, so the check would pass.

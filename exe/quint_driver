@@ -5,13 +5,16 @@
 # driver to start from: the actions with their picks, the variables state
 # reports with the shape of each value, and the expectations. It exits 1
 # with the reason when the spec does not compile or its step action cannot
-# be driven.
+# be driven. `quint_driver draft MODEL`, run in a Rails app's root, writes a
+# spec, a driver and an example for one model that run at once; their first
+# run fails with a Mismatch that names what to write into the spec.
 require "optparse"
 require_relative "../lib/quint_driver"
 
 usage = <<~USAGE
   usage: quint_driver targets [APP] [--top N]
          quint_driver outline SPEC.qnt [--main MODULE] [--step ACTION]
+         quint_driver draft MODEL
 USAGE
 options = { step: "step", top: 10 }
 parser = OptionParser.new(usage) do |o|
@@ -37,5 +40,14 @@ when "outline"
   rescue QuintDriver::Unsupported, QuintDriver::QuintFailed, ArgumentError => e
     abort e.message
   end
+when "draft"
+  abort usage unless path
+  begin
+    written = QuintDriver::Draft.run(".", path)
+  rescue ArgumentError => e
+    abort e.message
+  end
+  puts written.map { "wrote #{_1}" }
+  puts "next: #{QuintDriver::Draft.command(written.last)}; its first run fails, and #{written.first} says what to write"
 else abort usage
 end

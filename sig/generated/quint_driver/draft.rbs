@@ -1,0 +1,351 @@
+# Generated from lib/quint_driver/draft.rb with RBS::Inline
+
+module QuintDriver
+  # Writes a first spec, driver and example for one ActiveRecord model, so
+  # an agent starts from a loop that runs instead of a blank spec. The draft
+  # claims nothing about the code: each action leaves every variable as it
+  # was, behind a guard that is a TODO, so the example's first run fails
+  # with a Mismatch that names what the code changed. The agent writes that
+  # change into the action and runs it again until the two agree.
+  #
+  # It reads the model as the loaded app resolved it, through ActiveRecord's
+  # reflection, and the bodies of its methods with Prism. Reading db/schema.rb
+  # and app/models as text would mean redoing what Rails resolves: table
+  # names, enums, the constant an inclusion names, whether a belongs_to may
+  # be nil. Only Draft.boot loads the app, so this file needs no Rails.
+  module Draft
+    # The model's records the driver creates, by name: two, so a Mismatch
+    # shows which record an action changed and which it left.
+    RECORDS: Array[String]
+
+    # Columns Rails writes on every save, which no action of the spec decides.
+    TIMESTAMPS: Array[String]
+
+    # Quint's keywords and built-in operators, which quint refuses as the
+    # name of a variable, an action or a pick.
+    RESERVED: Set[String]
+
+    # A column of the model's table, its default cast as the model reads it.
+    class Column < Data
+      attr_reader name(): String
+
+      attr_reader type(): String
+
+      attr_reader null(): bool
+
+      attr_reader default(): untyped
+
+      def self.new: (String name, String type, bool null, untyped default) -> instance
+                  | (name: String, type: String, null: bool, default: untyped) -> instance
+
+      def self.members: () -> [ :name, :type, :null, :default ]
+
+      def members: () -> [ :name, :type, :null, :default ]
+    end
+
+    # A belongs_to of the model: its name, its column, and the model it names.
+    class Reference < Data
+      attr_reader name(): String
+
+      attr_reader foreign_key(): String
+
+      attr_reader class_name(): String
+
+      def self.new: (String name, String foreign_key, String class_name) -> instance
+                  | (name: String, foreign_key: String, class_name: String) -> instance
+
+      def self.members: () -> [ :name, :foreign_key, :class_name ]
+
+      def members: () -> [ :name, :foreign_key, :class_name ]
+    end
+
+    # A public method of the model that writes, the parameters a caller must
+    # pass, as [:req, name] or [:keyreq, name], and the calls it makes
+    # outside the app, as [constant, method].
+    class Writer < Data
+      attr_reader name(): String
+
+      attr_reader parameters(): Array[[ Symbol, String ]]
+
+      attr_reader calls(): Array[[ String, String ]]
+
+      def self.new: (String name, Array[[ Symbol, String ]] parameters, Array[[ String, String ]] calls) -> instance
+                  | (name: String, parameters: Array[[ Symbol, String ]], calls: Array[[ String, String ]]) -> instance
+
+      def self.members: () -> [ :name, :parameters, :calls ]
+
+      def members: () -> [ :name, :parameters, :calls ]
+    end
+
+    # What the draft reads of a model. +choices+ holds the values an enum or
+    # an inclusion validation allows, by column; +required+ and +unique+ name
+    # the columns a presence or a uniqueness validation checks, a belongs_to
+    # by its column. +outside+ holds each call any method of the model makes
+    # on a constant of the app that is no model, such as a service's client,
+    # as [constant, method].
+    class Model < Data
+      attr_reader name(): String
+
+      attr_reader columns(): Array[Column]
+
+      attr_reader choices(): Hash[String, Array[plain]]
+
+      attr_reader required(): Array[String]
+
+      attr_reader unique(): Array[String]
+
+      attr_reader references(): Array[Reference]
+
+      attr_reader writers(): Array[Writer]
+
+      attr_reader outside(): Array[[ String, String ]]
+
+      def self.new: (String name, Array[Column] columns, Hash[String, Array[plain]] choices, Array[String] required, Array[String] unique, Array[Reference] references, Array[Writer] writers, Array[[ String, String ]] outside) -> instance
+                  | (name: String, columns: Array[Column], choices: Hash[String, Array[plain]], required: Array[String], unique: Array[String], references: Array[Reference], writers: Array[Writer], outside: Array[[ String, String ]]) -> instance
+
+      def self.members: () -> [ :name, :columns, :choices, :required, :unique, :references, :writers, :outside ]
+
+      def members: () -> [ :name, :columns, :choices, :required, :unique, :references, :writers, :outside ]
+    end
+
+    # A variable of the spec: one column, as a map from each record's name
+    # to a small value. +values+ are the values a pick of it takes, and
+    # +initial+ its value on each record the driver creates. +read+ is the
+    # Ruby that reads it from `record`, and +write+ the Ruby argument that
+    # sets it, with %s for the value. +required+ says the driver sets it to
+    # create a record.
+    class Variable < Data
+      attr_reader name(): String
+
+      attr_reader column(): String
+
+      attr_reader type(): String
+
+      attr_reader values(): Array[plain]
+
+      attr_reader initial(): Array[plain]
+
+      attr_reader note(): String
+
+      attr_reader read(): String
+
+      attr_reader write(): String
+
+      attr_reader required(): bool
+
+      attr_reader reference(): Reference?
+
+      def self.new: (String name, String column, String type, Array[plain] values, Array[plain] initial, String note, String read, String write, bool required, Reference? reference) -> instance
+                  | (name: String, column: String, type: String, values: Array[plain], initial: Array[plain], note: String, read: String, write: String, required: bool, reference: Reference?) -> instance
+
+      def self.members: () -> [ :name, :column, :type, :values, :initial, :note, :read, :write, :required, :reference ]
+
+      def members: () -> [ :name, :column, :type, :values, :initial, :note, :read, :write, :required, :reference ]
+    end
+
+    # A pick of an action: its name, its Quint type, the set it is drawn
+    # from, a TODO when that set is a guess, and the Ruby that passes it on.
+    class Pick < Data
+      attr_reader name(): String
+
+      attr_reader type(): String
+
+      attr_reader set(): String
+
+      attr_reader todo(): String?
+
+      attr_reader ruby(): String
+
+      def self.new: (String name, String type, String set, String? todo, String ruby) -> instance
+                  | (name: String, type: String, set: String, todo: String?, ruby: String) -> instance
+
+      def self.members: () -> [ :name, :type, :set, :todo, :ruby ]
+
+      def members: () -> [ :name, :type, :set, :todo, :ruby ]
+    end
+
+    # An action of the spec: its name, the comment above it, what its guard
+    # is about, the Ruby it runs on the record the pick r names, and its
+    # other picks.
+    class Action < Data
+      attr_reader name(): String
+
+      attr_reader comment(): String
+
+      attr_reader runs(): String
+
+      attr_reader call(): String
+
+      attr_reader picks(): Array[Pick]
+
+      def self.new: (String name, String comment, String runs, String call, Array[Pick] picks) -> instance
+                  | (name: String, comment: String, runs: String, call: String, picks: Array[Pick]) -> instance
+
+      def self.members: () -> [ :name, :comment, :runs, :call, :picks ]
+
+      def members: () -> [ :name, :comment, :runs, :call, :picks ]
+    end
+
+    # Boots the app at +root+, reads the model +name+, and writes its draft
+    # with RSpec when the app has a spec folder and with Minitest when it
+    # has none. Returns the paths it wrote.
+    #
+    # @rbs root: String
+    # @rbs name: String
+    # @rbs return: Array[String]
+    def self.run: (String root, String name) -> Array[String]
+
+    # Loads the Rails app at +root+ in the test environment, and loads the
+    # test database's schema as the app's specs do, since a model reads its
+    # columns from the database.
+    #
+    # @rbs root: String
+    # @rbs return: void
+    def self.boot: (String root) -> void
+
+    # The model named +name+, as the loaded app at +root+ defines it.
+    #
+    # @rbs name: String
+    # @rbs root: String
+    # @rbs return: Model
+    def self.read: (String name, String root) -> Model
+
+    # The variables of the spec for +model+'s columns, its timestamps left
+    # out, each with a value for each of +records+, by name and number. A
+    # column maps to a small domain: the values an enum or inclusion allows;
+    # true or false for a boolean, and for a time, which is set or not; the
+    # name of a record the driver created for a foreign key, "" for none;
+    # and for any other string or number, a value per record that presence
+    # and uniqueness accept, its picks a TODO.
+    #
+    # @rbs model: Model
+    # @rbs records: Hash[String, Integer]
+    # @rbs return: Array[Variable]
+    def self.variables: (Model model, ?Hash[String, Integer] records) -> Array[Variable]
+
+    # The spec, the driver and the example for +model+, by path under the
+    # app's root. The example requires +helper+: with test_helper it is a
+    # Minitest test under test/quint, and otherwise an RSpec example under
+    # spec/quint. +read+ reads a model the driver creates records of, such
+    # as the one a belongs_to names.
+    #
+    # @rbs model: Model
+    # @rbs helper: String
+    # @rbs read: ^(String) -> Model
+    # @rbs return: Hash[String, String]
+    def self.files: (Model model, helper: String, read: ^(String) -> Model) -> Hash[String, String]
+
+    # Writes +files+ under +root+, none over a file that exists, and returns
+    # their paths.
+    #
+    # @rbs root: String
+    # @rbs files: Hash[String, String]
+    # @rbs return: Array[String]
+    def self.write: (String root, Hash[String, String] files) -> Array[String]
+
+    # The command that runs the example at +path+ from the app's root.
+    #
+    # @rbs path: String
+    # @rbs return: String
+    def self.command: (String path) -> String
+
+    # One action per method of +model+ that writes, or, for a model with
+    # none, one that updates each column, standing for the callers.
+    #
+    # @rbs model: Model
+    # @rbs variables: Array[Variable]
+    # @rbs return: Array[Action]
+    def self.actions: (Model model, Array[Variable] variables) -> Array[Action]
+
+    # @rbs model: Model
+    # @rbs file: String
+    # @rbs command: String
+    # @rbs variables: Array[Variable]
+    # @rbs actions: Array[Action]
+    # @rbs return: String
+    def self.spec: (Model model, String file, String command, Array[Variable] variables, Array[Action] actions) -> String
+
+    # @rbs model: Model
+    # @rbs qnt: String
+    # @rbs variables: Array[Variable]
+    # @rbs actions: Array[Action]
+    # @rbs read: ^(String) -> Model
+    # @rbs return: String
+    def self.driver: (Model model, String qnt, Array[Variable] variables, Array[Action] actions, ^(String) -> Model read) -> String
+
+    # The lines that create +name+, a record of +model+ that the draft's
+    # model points to, after one record of its own for each belongs_to it
+    # needs, named after it. Each record takes the next number, so a unique
+    # integer column stays unique in each table. A chain that comes back to a
+    # model it passed, such as a required parent, would never end.
+    #
+    # @rbs model: Model
+    # @rbs name: String
+    # @rbs numbers: Hash[String, Integer]
+    # @rbs read: ^(String) -> Model
+    # @rbs through: Array[String]
+    # @rbs return: Array[String]
+    def self.other: (Model model, String name, Hash[String, Integer] numbers, ^(String) -> Model read, ?Array[String] through) -> Array[String]
+
+    # @rbs model: Model
+    # @rbs name: String
+    # @rbs attributes: Array[String]
+    # @rbs return: String
+    def self.create: (Model model, String name, Array[String] attributes) -> String
+
+    # @rbs model: Model
+    # @rbs dir: String
+    # @rbs file: String
+    # @rbs helper: String
+    # @rbs return: String
+    def self.rspec: (Model model, String dir, String file, String helper) -> String
+
+    # Minitest has no partial double in Rails' test helper, so the test puts
+    # each stand-in in place of the method itself and puts the method back.
+    #
+    # @rbs model: Model
+    # @rbs dir: String
+    # @rbs file: String
+    # @rbs return: String
+    def self.minitest: (Model model, String dir, String file) -> String
+
+    # The public methods of +model+ written under +root+ whose body has a
+    # line Targets counts as a write, with their +calls+, and the bang
+    # methods of its enums.
+    #
+    # @rbs model: untyped
+    # @rbs root: String
+    # @rbs calls: Hash[String, Array[[String, String]]]
+    # @rbs return: Array[Writer]
+    def self.writers: (untyped model, String root, Hash[String, Array[[ String, String ]]] calls) -> Array[Writer]
+
+    # The calls each method of +model+ written under +root+ makes on a
+    # constant the app defines under +root+ that is no model, such as
+    # LockerApi.register, as [constant, method], by the method's name.
+    #
+    # @rbs model: untyped
+    # @rbs root: String
+    # @rbs return: Hash[String, Array[[String, String]]]
+    def self.calls: (untyped model, String root) -> Hash[String, Array[[ String, String ]]]
+
+    # @rbs reference: Reference
+    # @rbs return: String
+    def self.records_of: (Reference reference) -> String
+
+    # @rbs variable: Variable
+    # @rbs return: String
+    def self.set: (Variable variable) -> String
+
+    # @rbs variable: Variable
+    # @rbs return: String
+    def self.initial: (Variable variable) -> String
+
+    # @rbs value: plain
+    # @rbs return: String
+    def self.literal: (plain value) -> String
+
+    # @rbs name: String
+    # @rbs return: String
+    def self.quint_name: (String name) -> String
+  end
+end

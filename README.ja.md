@@ -36,6 +36,7 @@ quint_driver には Ruby 3.3 以降が必要です。
 そのようなコミットは `git log --oneline -- app/models` で一覧できます。
 いくつもの入り口にまたがるバグを探すなら、[バグを探す](#バグを探す)を見てください。
 `bundle exec quint_driver targets` は、アプリの中で探す価値が高いファイルを順に並べます。
+最初から動く仕様とドライバーと example で始めるなら、[モデルから仕様の下書きを作る](#モデルから仕様の下書きを作る)を見てください。
 
 下の手順では `Loan` を使います。
 新しいローンは `"pending"` で、`Loan#approve(officer)` はそれを `"approved"` にします。
@@ -189,6 +190,50 @@ rspec ./spec/quint/loan_state_spec.rb:16 # Loan moves its state the way loan_sta
 
 次は、担当者や金額のような選択をアクションに持たせ、各呼び出しの結果のような 2 つ目の変数を比べます。
 [もっと大きな仕様](#もっと大きな仕様拒否と選択)が両方を行います。
+
+## モデルから仕様の下書きを作る
+
+アプリのルートで `quint_driver draft MODEL` を実行すると、ActiveRecord のモデル 1 つについて、最初の仕様とドライバーと example を書き出します。
+これらはすぐにコンパイルでき、すぐに動きます。
+そのため、空のファイルからではなく、動いているループから始められます。
+
+```sh
+QUINT=quint bundle exec quint_driver draft Parcel
+```
+
+```text
+wrote spec/quint/parcel.qnt
+wrote spec/quint/parcel_driver.rb
+wrote spec/quint/parcel_spec.rb
+next: bundle exec rspec spec/quint/parcel_spec.rb; its first run fails, and spec/quint/parcel.qnt says what to write
+```
+
+このコマンドはアプリを読み込み、モデルの列、enum、`inclusion` と `presence` と `uniqueness` のバリデーション、`belongs_to` の関連を読みます。
+タイムスタンプ以外の各列は、レコード `r1` と `r2` を小さな値の集合に対応させる変数になります。
+値の集合は、enum や inclusion の値、`false` と `true`、外部キーならレコード名か `""`、時刻なら設定済みかどうか、その他の文字列と数値なら TODO の集合です。
+モデルの public メソッドのうち保存するものは、それぞれアクションになります。
+メソッドが呼ぶ、モデルではないアプリの定数(API クライアントなど)には、ドライバーに代役ができます。
+そのようなメソッドがないモデルには、列ごとに `update` のアクションが 1 つできます。
+`spec/` フォルダのないアプリには、`test/quint/` に Minitest のテストを書きます。
+このコマンドは既存のファイルを上書きしません。
+スキーマはテストデータベースから読みます。
+試したのは `db/schema.rb` を持つアプリだけで、`db/structure.sql` は対象外です。
+
+下書きはまだ何も正しいことを言いません。
+各アクションは、TODO のガードの後で、すべての変数をそのままにします。
+そのため最初の実行は、コードが変えたものを示す `Mismatch` で失敗します。
+
+```text
+     QuintDriver::Mismatch:
+       quint: after step 1 `assign_to` {"compartment" => "compartment2", "r" => "r2"}, the driver differs from the trace
+         compartment_id: trace {"r1" => "", "r2" => ""}, driver {"r1" => "", "r2" => "compartment2"}
+         pickup_code: trace {"r1" => "", "r2" => ""}, driver {"r1" => "", "r2" => "056153"}
+```
+
+その変化をアクションに書き、example をもう一度動かします。
+アプリのコードで例外を出した手は、ガードを求めています。
+トレースが一致したら、期待することを仕様に真偽値の `val` として書きます。
+すると example の 2 つ目のテストが、4 ステップまでのすべての道筋でそれぞれを [`Quint.verify`](#n-ステップまでのすべての道筋を確かめる) で確かめます。
 
 ## もっと大きな仕様:拒否と選択
 

@@ -7,7 +7,7 @@ description: Use when testing a Ruby system against a Quint spec with the quint_
 
 quint_driver runs a Ruby system the way a Quint spec says and compares the two after every step. You write the spec and a driver. Quint or Hegel chooses the steps. A disagreement raises `QuintDriver::Mismatch` with the steps that reproduce it.
 
-In a Rails app, take this path: pick code from "Choose a target", write its actions and expectations as "Hunt for bugs" says and shape them by section 1, print a driver to fill with `bundle exec quint_driver outline spec/quint/<name>.qnt` (section 2), write the driver and the example as "In a Rails app with RSpec" shows, then aim `violate:` at each expectation and read each `Violated` as "Hunt for bugs" says.
+In a Rails app, take this path: for one model, start from the draft that "Draft from a model" writes; for a hunt, pick code from "Choose a target", write its actions and expectations as "Hunt for bugs" says and shape them by section 1, print a driver to fill with `bundle exec quint_driver outline spec/quint/<name>.qnt` (section 2), write the driver and the example as "In a Rails app with RSpec" shows, then aim `violate:` at each expectation and read each `Violated` as "Hunt for bugs" says.
 
 ## Install
 
@@ -33,6 +33,26 @@ curl -sSL https://github.com/quint-co/quint/releases/download/evaluator/v0.7.0/q
 ```
 
 With that evaluator in place, `Quint.simulate` runs it directly and skips node; the same seed gives the same traces as `quint run`. Set `QUINT_EVALUATOR` to another copy of evaluator v0.7.0, or to an empty string to go through `quint run`.
+
+## Draft from a model
+
+In the root of a Rails app, `bundle exec quint_driver draft Parcel` writes `spec/quint/parcel.qnt`, `parcel_driver.rb` and `parcel_spec.rb`, or `test/quint/parcel_test.rb` in an app with no `spec/` folder. It never writes over a file. Each column is a variable that maps the records `r1` and `r2` to a small set of values, each public method that saves is an action, and a constant of the app that is no model gets a stand-in in the driver. The draft compiles and runs, but says nothing true yet: each action leaves every variable as it was, behind a guard that is a TODO. Run the command it prints, and loop:
+
+1. A `Mismatch` names a variable the code changed, with the spec's value and the code's. Write that change into the action.
+2. A `StepRaised` from the app's code asks for a guard: write the condition under which the call does what the action says.
+3. A value the spec cannot hold, such as a random code, is the driver's to read differently: report `!record.pickup_code.nil?` and make the variable a `bool`.
+4. When the traces agree, write what you expect as boolean `val`s. The example's second test checks each one on every path of up to 4 steps with `Quint.verify(..., backend: "ruby")`, and a `Violated` replays the shortest path that breaks it.
+
+The first run of the depot's `Parcel`:
+
+```text
+     QuintDriver::Mismatch:
+       quint: after step 1 `assign_to` {"compartment" => "compartment2", "r" => "r2"}, the driver differs from the trace
+         compartment_id: trace {"r1" => "", "r2" => ""}, driver {"r1" => "", "r2" => "compartment2"}
+         pickup_code: trace {"r1" => "", "r2" => ""}, driver {"r1" => "", "r2" => "056153"}
+```
+
+`assign_to` then says `compartment_id' = compartment_id.set(r, compartment)`. The command reads the schema of the test database through ActiveRecord, and was tried only on apps with `db/schema.rb`. The two columns of a polymorphic `belongs_to` are plain values, with no record behind them. A `has_one` adds no variable, because its foreign key is a column of the other table.
 
 ## Choose a target
 

@@ -22,7 +22,7 @@ quint_driver needs Ruby 3.3 or later. It calls the `quint` command that `QUINT` 
 
 ### Pick a first model
 
-Pick a model with a status column, such as `state` or `status`, and a method that changes it, such as `Order#cancel` or `Loan#approve`. A model whose status a recent commit changed is a good start, because the spec then checks that change: `git log --oneline -- app/models` lists those commits. To hunt for bugs across several entry points instead, see [Hunt for bugs](#hunt-for-bugs); `bundle exec quint_driver targets` ranks the files of your app where a hunt pays.
+Pick a model with a status column, such as `state` or `status`, and a method that changes it, such as `Order#cancel` or `Loan#approve`. A model whose status a recent commit changed is a good start, because the spec then checks that change: `git log --oneline -- app/models` lists those commits. To hunt for bugs across several entry points instead, see [Hunt for bugs](#hunt-for-bugs); `bundle exec quint_driver targets` ranks the files of your app where a hunt pays. To start from a spec, a driver and an example that already run, see [Draft a spec from a model](#draft-a-spec-from-a-model).
 
 The steps below use `Loan`. A new loan is `"pending"`, and `Loan#approve(officer)` makes it `"approved"`. Replace `Loan`, the record that the driver's `init` creates, the method, and the state names with yours.
 
@@ -160,6 +160,34 @@ rspec ./spec/quint/loan_state_spec.rb:16 # Loan moves its state the way loan_sta
 The first line names the step where the model and the spec differ: right after `init`, the spec has a pending loan, and the model has a draft. `steps:` lists every step from `init`, so you can run the same commands by hand, and `trace:` names the call that writes the same trace again. When the change is a bug, fix the model. When the change is what you want, change `init` in the spec in the same commit, so the spec keeps saying what the app does.
 
 Next, give an action a pick, such as the officer or the amount, and compare a second variable, such as the outcome of each call: [a bigger spec](#a-bigger-spec-refusals-and-picks) does both.
+
+## Draft a spec from a model
+
+`quint_driver draft MODEL`, run in the root of the app, writes a first spec, driver and example for one ActiveRecord model. They compile and run at once, so you start from a running loop and not from a blank file:
+
+```sh
+QUINT=quint bundle exec quint_driver draft Parcel
+```
+
+```text
+wrote spec/quint/parcel.qnt
+wrote spec/quint/parcel_driver.rb
+wrote spec/quint/parcel_spec.rb
+next: bundle exec rspec spec/quint/parcel_spec.rb; its first run fails, and spec/quint/parcel.qnt says what to write
+```
+
+The command loads the app and reads the model's columns, enums, `inclusion`, `presence` and `uniqueness` validations, and `belongs_to` associations. Each column but the timestamps is a variable that maps the records `r1` and `r2` to a small set of values: the enum or inclusion values, `false` and `true`, a record name or `""` for a foreign key, set or not for a time, and a TODO set for other strings and numbers. Each public method of the model that saves is an action. A constant of the app that is no model and that a method calls, such as an API client, gets a stand-in in the driver. A model with no such method gets one `update` action for each column. An app with no `spec/` folder gets a Minitest test in `test/quint/`. The command never writes over a file. It reads the schema of the test database, and was tried only on apps with `db/schema.rb`; `db/structure.sql` is out of scope.
+
+The draft says nothing true yet. Each action leaves every variable as it was, behind a guard that is a TODO, so the first run fails with a `Mismatch` that names what the code changed:
+
+```text
+     QuintDriver::Mismatch:
+       quint: after step 1 `assign_to` {"compartment" => "compartment2", "r" => "r2"}, the driver differs from the trace
+         compartment_id: trace {"r1" => "", "r2" => ""}, driver {"r1" => "", "r2" => "compartment2"}
+         pickup_code: trace {"r1" => "", "r2" => ""}, driver {"r1" => "", "r2" => "056153"}
+```
+
+Write that change into the action, and run the example again. A step that raises in the app's code asks for a guard. When the traces agree, write what you expect as boolean `val`s in the spec. The example's second test then checks each one on every path of up to 4 steps with [`Quint.verify`](#check-every-path-up-to-n-steps).
 
 ## A bigger spec: refusals and picks
 

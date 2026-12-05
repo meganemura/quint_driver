@@ -141,4 +141,4 @@ jobs:
       - name: Install the depot's gems
         working-directory: test/fixture/depot
         run: bundle install
-      - run: bundle exec bin/test test/depot_test.rb
+      - run: bundle exec bin/test test/depot_test.rb test/draft_test.rb
