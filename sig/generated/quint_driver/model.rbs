@@ -68,6 +68,8 @@ module QuintDriver
       def value: () -> value
     end
 
+    private def self.new: (Array[ir] declarations, Array[Spec::Rule] rules, Hash[Integer, String] owners) -> instance
+
     @within: String?
 
     @constant: Hash[String, value]

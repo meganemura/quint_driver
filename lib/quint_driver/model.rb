@@ -64,6 +64,9 @@ module QuintDriver
     # shape of quint's compiled IR and checks none of it.
     private_class_method :new
 
+    # @rbs!
+    #   private def self.new: (Array[ir] declarations, Array[Spec::Rule] rules, Hash[Integer, String] owners) -> instance
+
     # @rbs @owners: Hash[Integer, String]
     # @rbs @defs: Hash[String, ir]
     # @rbs @vars: Array[String]
