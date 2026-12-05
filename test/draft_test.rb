@@ -188,7 +188,7 @@ class DraftTest < Minitest::Test
   # the depot with RSpec and in a copy with Minitest, made once for every
   # test here, or the reason the depot cannot run. The depot has no enum, so
   # the Minitest copy declares IntakeRow's status as one.
-  Drafted = Data.define(:printed, :examples, :minitest)
+  Drafted = Data.define(:printed, :examples, :minitest, :minitest_driver)
 
   ENUM_ROW = <<~RUBY
     class IntakeRow < ApplicationRecord
@@ -229,6 +229,8 @@ class DraftTest < Minitest::Test
           FileUtils.mkdir(File.join(minitest, "test"))
           File.write(File.join(minitest, "test/test_helper.rb"), %(require_relative "../config/environment"\nrequire "rails/test_help"\n))
           File.write(File.join(minitest, "app/models/intake_row.rb"), ENUM_ROW)
+          parcel = File.join(minitest, "app/models/parcel.rb")
+          File.write(parcel, File.read(parcel).sub("  validates :label,", "  validates :pickup_code, format: /\\A\\w+\\z/\n  validates :label,"))
           sh("bundle", "install", "--local", chdir: minitest)
 
           printed = %w[Parcel IntakeRow].to_h { [ _1, sh("bundle", "exec", "quint_driver", "draft", _1, chdir: rspec) ] }
@@ -240,7 +242,7 @@ class DraftTest < Minitest::Test
           report = File.join(rspec, "examples.json")
           examples = File.exist?(report) ? JSON.parse(File.read(report)).fetch("examples") : []
           ran, = sh("bin/rails", "test", "test/quint/parcel_test.rb", "test/quint/intake_row_test.rb", chdir: minitest)
-          Drafted.new(printed, examples, ran)
+          Drafted.new(printed, examples, ran, File.read(File.join(minitest, "test/quint/parcel_driver.rb")))
         end
       end
   end
@@ -312,6 +314,15 @@ class DraftTest < Minitest::Test
     assert_includes printed, "wrote test/quint/parcel_test.rb\nnext: bin/rails test test/quint/parcel_test.rb;"
     assert_includes drafted.minitest, "QuintDriver::Mismatch: quint: after step 1 `assign_to`"
     assert_includes drafted.minitest, "4 runs, 0 assertions, 0 failures, 2 errors, 2 skips"
+  end
+
+  # A format refuses nil, so a Parcel of the Minitest copy, whose pickup
+  # code must match one, is created with a code; the run then gets past
+  # init to the Mismatch above.
+  def test_a_column_a_format_checks_is_set_when_a_record_is_created
+    driver = drafted.minitest_driver
+
+    assert_match(/Parcel\.create!\(.*pickup_code: "\w+"/, driver)
   end
 
   # Each bang method of an enum is an action, which the driver calls and the

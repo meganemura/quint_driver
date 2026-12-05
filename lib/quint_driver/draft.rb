@@ -215,6 +215,11 @@ module QuintDriver
           column = association&.belongs_to? ? association.foreign_key.to_s : attribute.to_s
           case validator.kind
           when :presence then required << column
+          # A format, or a length with a floor, refuses nil unless it says
+          # so, and an app's own checks of the value then read it as set.
+          when :format, :length
+            floor = validator.kind == :format || validator.options.values_at(:minimum, :is, :in, :within).any?
+            required << column if floor && !validator.options[:allow_nil] && !validator.options[:allow_blank]
           when :uniqueness then unique << column
           when :inclusion
             allowed = validator.options[:in]
