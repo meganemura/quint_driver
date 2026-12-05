@@ -1,0 +1,21 @@
+--- a/app/controllers/products_controller.rb
++++ b/app/controllers/products_controller.rb
+@@ -18,6 +18,7 @@
+   def restock
+     product = Product.find(params[:id])
+     product.increment!(:stock)
++    RefillPageJob.perform_later(product_path(product))
+     redirect_to product
+   end
+ 
+--- a/spec/quint/product_page.qnt
++++ b/spec/quint/product_page.qnt
+@@ -45,7 +45,7 @@
+   action restock_product(r: str): bool = all {
+     not(gone.get(r)), // the app answers 404 for a gone record
+     page' = changed(r),
+-    queued' = queued,
++    queued' = queued.set(r, true),
+     gone' = gone,
+   }
+ 

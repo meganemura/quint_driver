@@ -1,0 +1,10 @@
+<h1><%= @product.name %></h1>
+<p><%= @product.price %> cents</p>
+<p><%= pluralize(@product.stock, "item") %> in stock</p>
+
+<h2>Reviews</h2>
+<ul>
+  <% @product.reviews.each do |review| %>
+    <li><%= review.body %></li>
+  <% end %>
+</ul>

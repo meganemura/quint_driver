@@ -16,6 +16,13 @@ module QuintDriver
   # and app/models as text would mean redoing what Rails resolves: table
   # names, enums, the constant an inclusion names, whether a belongs_to may
   # be nil. Only Draft.boot loads the app, so this file needs no Rails.
+  #
+  # With page_cache:, the draft holds the model's cached page and the jobs
+  # that refill it instead of its columns: a page each record has or not,
+  # fresh or stale, a job that names the record waiting or not, and a page
+  # that still renders or not. Reading a page and running a queue is the
+  # same for every app, so view and drain say what they do; each request
+  # the routes send to the record starts as changing nothing.
   module Draft
     # The model's records the driver creates, by name: two, so a Mismatch
     # shows which record an action changed and which it left.
@@ -118,20 +125,57 @@ module QuintDriver
       :picks #: Array[Pick]
     )
 
+    # A route of the app: its verb, its path with the optional parts left
+    # out, such as (.:format), and the controller action it reaches, as
+    # ProductsController#update.
+    Route = Data.define(
+      :verb, #: String
+      :path, #: String
+      :handler #: String
+    )
+
+    # A request that may change what a cached page shows: the name of its
+    # action in the spec, its route, the Ruby string that builds its path
+    # for `record`, and the lines its controller action reaches that cache a
+    # page or queue a job.
+    Request = Data.define(
+      :name, #: String
+      :route, #: Route
+      :path, #: String
+      :hits #: Array[Targets::Hit]
+    )
+
+    # What the page-cache draft reads of an app: the model, the route of the
+    # model's page, the Ruby string that builds the page's path for `record`,
+    # and the requests that may change the page.
+    Page = Data.define(
+      :model, #: Model
+      :route, #: Route
+      :path, #: String
+      :requests #: Array[Request]
+    )
+
+    # A line that queues a job, the one kind of deferred work that can write
+    # a page again; a mail or a commit hook cannot.
+    JOB = /\b(perform_later|perform_all_later|perform_async|perform_in|perform_at)\b/ #: Regexp
+
     # Boots the app at +root+, reads the model +name+, and writes its draft
     # with RSpec when the app has a spec folder and with Minitest when it
-    # has none. Returns the paths it wrote.
+    # has none; with +page_cache+, the draft of its cached page. Returns the
+    # paths it wrote.
     #
     # @rbs root: String
     # @rbs name: String
+    # @rbs page_cache: bool
     # @rbs return: Array[String]
-    def self.run(root, name)
+    def self.run(root, name, page_cache: false)
       boot(root)
       helper = if !File.directory?(File.join(root, "spec")) then "test_helper"
                elsif File.exist?(File.join(root, "spec/rails_helper.rb")) then "rails_helper"
                else "spec_helper"
                end
-      write(root, files(read(name, root), helper:, read: ->(other) { read(other, root) }))
+      other = ->(model) { read(model, root) }
+      write(root, page_cache ? page_files(page(name, root), helper:, read: other) : files(read(name, root), helper:, read: other))
     end
 
     # Loads the Rails app at +root+ in the test environment, and loads the
@@ -186,6 +230,100 @@ module QuintDriver
       root = File.join(File.realpath(root), "")
       calls = calls(model, root)
       Model.new(name, columns, choices, required.uniq, unique.uniq, references, writers(model, root, calls), calls.values.flatten(1).uniq)
+    end
+
+    # The page of the model +name+ as the loaded app at +root+ routes it, a
+    # GET to its controller's show, and each request that may change what
+    # the page shows: one whose path names a record of the model, or whose
+    # controller action reaches a line Targets marks as a cache, or as
+    # deferred work that queues a job. The draft reads the page where
+    # caches_page writes it, so an app with no page_cache_directory is
+    # refused.
+    #
+    # @rbs name: String
+    # @rbs root: String
+    # @rbs return: Page
+    def self.page(name, root)
+      model = read(name, root)
+      unless Object.const_get("ActionController::Base").respond_to?(:page_cache_directory)
+        Agreement.refuse "quint: draft --page-cache holds the pages caches_page writes under ActionController::Base.page_cache_directory, " \
+                         "and this app has no page_cache_directory"
+      end
+
+      naming = Object.const_get(name).model_name #: untyped
+      shows = naming.collection.to_s
+      inflector = Object.const_get("ActiveSupport::Inflector") #: untyped
+      app = Object.const_get("Rails").application #: untyped
+      # Each route as [route, its controller's path, its action, its controller's class].
+      routes = app.routes.routes.filter_map do |route|
+        controller, action = route.defaults.values_at(:controller, :action)
+        verb = route.verb.to_s.split("|").first.to_s
+        next if controller.nil? || action.nil? || verb.empty?
+
+        path = +route.path.spec.to_s
+        nil while path.gsub!(/\([^()]*\)/, "")
+        handler = "#{inflector.camelize(controller.to_s)}Controller"
+        [ Route.new(verb, path, "#{handler}##{action}"), controller.to_s, action.to_s, inflector.safe_constantize(handler) ]
+      end.uniq { |route, *| route.handler } #: Array[[Route, String, String, untyped]]
+      shown = routes.find { |route, controller, action| route.verb == "GET" && controller == shows && action == "show" }
+      Agreement.refuse "quint: no GET route reaches #{shows}#show, the page of a #{name} that draft --page-cache holds" unless shown
+
+      root = File.join(File.realpath(root), "")
+      hits = Targets.scan(root).select { _1.kind == "cache" || _1.kind == "deferred" && _1.code.match?(JOB) }
+      ids = [ "#{naming.singular_route_key}_id" ]
+      taken = %w[page queued gone changed r view drain init step].to_set
+      requests = routes.filter_map do |route, controller, action, klass|
+        next if %w[GET HEAD].include?(route.verb)
+
+        names = controller == shows ? [ "id", *ids ] : ids
+        reached = reached(klass, action, root, hits)
+        next unless reached.any? || route.path.match?(/:(#{names.join('|')})\b/)
+
+        name = quint_name("#{action}_#{inflector.singularize(controller.split('/').last)}")
+        name += "_" while taken.include?(name)
+        taken << name
+        Request.new(name, route, path_code(route.path, names), reached)
+      end
+      Page.new(model, shown.first, path_code(shown.first.path, [ "id" ]), requests)
+    end
+
+    # The +hits+ that +action+ of the controller class +klass+ reaches:
+    # those in its own body, and those in a method of the app that its body
+    # calls by name, one call down, such as a refill a parent controller
+    # defines.
+    #
+    # @rbs klass: untyped
+    # @rbs action: String
+    # @rbs root: String
+    # @rbs hits: Array[Targets::Hit]
+    # @rbs return: Array[Targets::Hit]
+    def self.reached(klass, action, root, hits)
+      file, line = klass.instance_method(action).source_location if klass&.method_defined?(action)
+      return [] unless file.is_a?(String) && file.start_with?(root)
+
+      sources = {} #: Hash[String, Targets::source]
+      source = ->(path) { sources[path] ||= Targets.send(:read, File.join(root, path)) } #: ^(String) -> Targets::source
+      own = file.delete_prefix(root)
+      _, code, defs = source.(own)
+      found = defs.find { _1.first == line } or return []
+      body = (found.first + 1..found.last).map { code[_1 - 1].to_s }
+      hits.select do |hit|
+        next true if hit.file == own && found.first <= hit.line && hit.line <= found.last
+
+        holder = Targets.send(:around, source.(hit.file)[2], hit.line) #: Targets::Def?
+        holder && !Targets::COMMON.include?(holder.name) && body.any? { _1.match?(/(?<![\w@$])#{Regexp.escape(holder.name)}\b/) }
+      end
+    end
+
+    # The Ruby string that builds +path+ for `record`: the record's param
+    # for each param of +names+, and TODO for any other.
+    #
+    # @rbs path: String
+    # @rbs names: Array[String]
+    # @rbs return: String
+    def self.path_code(path, names)
+      built = path.gsub(/[:*](\w+)/) { names.include?(Regexp.last_match(1)) ? '#{record.to_param}' : "TODO" }
+      %("#{built}")
     end
 
     # The variables of the spec for +model+'s columns, its timestamps left
@@ -251,15 +389,82 @@ module QuintDriver
       variables = variables(model)
       Agreement.refuse "quint: #{model.name} has no column the draft reads besides its id and timestamps" if variables.empty?
 
-      file = model.name.gsub("::", "_").gsub(/([a-z\d])([A-Z])/, '\1_\2').downcase
+      file = file_name(model)
       minitest = helper == "test_helper"
       dir = minitest ? "test/quint" : "spec/quint"
       example = "#{dir}/#{file}#{minitest ? '_test' : '_spec'}.rb"
       actions = actions(model, variables)
+      from = "quint_driver draft #{model.name}"
+      driver = "#{model.name.delete(':')}Driver"
+      about = model.name
       { "#{dir}/#{file}.qnt" => spec(model, file, command(example), variables, actions),
         "#{dir}/#{file}_driver.rb" => driver(model, "#{dir}/#{file}.qnt", variables, actions, read),
-        example => minitest ? minitest(model, dir, file) : rspec(model, dir, file, helper) }
+        example => if minitest then minitest(from:, driver:, dir:, file:, setup: minitest_stand_ins(model))
+                   else rspec(from:, about:, driver:, dir:, file:, helper:, setup: rspec_stand_ins(model))
+                   end }
     end
+
+    # The spec, the driver and the example for +page+, by path under the
+    # app's root, as files writes them for a model: the example and its
+    # loop are the same, with page caching turned on around it.
+    #
+    # @rbs page: Page
+    # @rbs helper: String
+    # @rbs read: ^(String) -> Model
+    # @rbs return: Hash[String, String]
+    def self.page_files(page, helper:, read:)
+      model = page.model
+      file = "#{file_name(model)}_page"
+      minitest = helper == "test_helper"
+      dir = minitest ? "test/quint" : "spec/quint"
+      example = "#{dir}/#{file}#{minitest ? '_test' : '_spec'}.rb"
+      from = "quint_driver draft #{model.name} --page-cache"
+      driver = "#{model.name.delete(':')}PageDriver"
+      about = "The cached page of a #{model.name}"
+      setup = if minitest
+                <<~RUBY
+
+                  # The test environment caches no page: the test turns page caching on
+                  # and puts it back. Rails' ActiveJob::TestHelper keeps each job waiting.
+                  setup do
+                    @caching = [ ActionController::Base.perform_caching, ActionController::Base.page_cache_directory ]
+                    ActionController::Base.perform_caching = true
+                  end
+
+                  teardown do
+                    ActionController::Base.perform_caching, ActionController::Base.page_cache_directory = @caching
+                    @driver.clean
+                  end
+                RUBY
+              else
+                <<~RUBY
+
+                  # The test environment caches no page and runs no job: the example turns
+                  # page caching on and keeps each job waiting, and puts both back.
+                  around do |example|
+                    was = [ ActionController::Base.perform_caching, ActionController::Base.page_cache_directory, ActiveJob::Base.queue_adapter ]
+                    ActionController::Base.perform_caching = true
+                    ActiveJob::Base.queue_adapter = :test
+                    example.run
+                  ensure
+                    ActionController::Base.perform_caching, ActionController::Base.page_cache_directory, ActiveJob::Base.queue_adapter = was
+                    driver.clean
+                  end
+                RUBY
+              end.gsub(/^(?=.)/, "  ")
+      { "#{dir}/#{file}.qnt" => page_spec(page, file, from, command(example)),
+        "#{dir}/#{file}_driver.rb" => page_driver(page, "#{dir}/#{file}.qnt", from, driver, read),
+        example => if minitest then minitest(from:, driver:, dir:, file:, setup:)
+                   else rspec(from:, about:, driver:, dir:, file:, helper:, setup:)
+                   end }
+    end
+
+    # The name of +model+'s files, as Parcel or IntakeRow gives parcel or
+    # intake_row.
+    #
+    # @rbs model: Model
+    # @rbs return: String
+    def self.file_name(model) = model.name.gsub("::", "_").gsub(/([a-z\d])([A-Z])/, '\1_\2').downcase
 
     # Writes +files+ under +root+, none over a file that exists, and returns
     # their paths.
@@ -377,14 +582,7 @@ module QuintDriver
     # @rbs read: ^(String) -> Model
     # @rbs return: String
     def self.driver(model, qnt, variables, actions, read)
-      numbers = RECORDS.each_with_index.to_h { [ _1, _2 + 1 ] }
-      created = variables.filter_map(&:reference).flat_map do |reference|
-        (1..RECORDS.size).flat_map { other(read.(reference.class_name), "#{reference.name}#{_1}", numbers, read) }
-      end
-      created += RECORDS.each_with_index.map do |record, index|
-        set = variables.select(&:required).map { format(_1.write, _1.initial[index].inspect) }
-        create(model, record, set)
-      end
+      created = creation(model, variables, read)
       stand_in = model.outside.empty? ? "" : <<~RUBY.gsub(/^(?=.)/, "  ")
 
         # Stands in for what #{model.name} calls outside the app: the example sends
@@ -419,6 +617,235 @@ module QuintDriver
             def name_of(other) = other.nil? ? "" : @records.key(other) || "\#{other.class.name} \#{other.id}"
         end
       RUBY
+    end
+
+    # The spec of +page+: view and drain say what a page cache and a queue
+    # do, each request leaves every variable as it was, and two
+    # expectations say what a page cache owes its readers.
+    #
+    # @rbs page: Page
+    # @rbs file: String
+    # @rbs from: String
+    # @rbs command: String
+    # @rbs return: String
+    def self.page_spec(page, file, from, command)
+      route = page.route
+      header = <<~QNT
+        // A draft of a spec of the cached page of a #{page.model.name} and the jobs
+        // that refill it, from `#{from}`. The page is
+        // #{route.verb} #{route.path}, #{route.handler}. view and drain say what a page
+        // cache and a queue do; each request leaves every variable as it was,
+        // behind a guard that is a TODO. Run `#{command}`.
+        // A Mismatch names a variable the code changed, with the spec's value
+        // and the code's: write that change into the action, then run it again.
+        // A request that changes what the page shows sets page' = changed(r),
+        // and one that queues a job for the record sets queued' = queued.set(r, true).
+        // A step that raised asks for a guard, or for the params the driver
+        // sends. When the traces agree, the example checks the expectations at
+        // the end on every path with Quint.verify.
+        module #{file} {
+          // The #{page.model.name} records the driver creates.
+          pure val RECORDS = Set(#{RECORDS.map(&:dump).join(', ')})
+
+          // The cached page of each record: "none" when the cache holds no page,
+          // "fresh" when it holds what a request renders now, "stale" when it
+          // holds anything else.
+          var page: str -> str
+          // Whether a job that names the record waits in the queue.
+          var queued: str -> bool
+          // Whether a request for the record's page answers anything but 200, as
+          // for a record that is deleted.
+          var gone: str -> bool
+
+          // The cached pages after a request changes what r's page shows.
+          def changed(r: str): str -> str = page.set(r, if (page.get(r) == "fresh") "stale" else page.get(r))
+
+          action init = all {
+            page' = RECORDS.mapBy(_ => "none"),
+            queued' = RECORDS.mapBy(_ => false),
+            gone' = RECORDS.mapBy(_ => false),
+          }
+
+          // A reader who is not signed in asks for the page. The web server serves
+          // a cached page itself; with none, the app renders the page and caches it.
+          action view(r: str): bool = all {
+            page' = if (page.get(r) == "none" and not(gone.get(r))) page.set(r, "fresh") else page,
+            queued' = queued,
+            gone' = gone,
+          }
+      QNT
+      requests = page.requests.flat_map do |request|
+        [ "", "  // #{request.route.verb} #{request.route.path}, #{request.route.handler}.",
+          *request.hits.map { "  // #{_1.kind} #{_1.file}:#{_1.line}  #{_1.code}" },
+          "  action #{request.name}(r: str): bool = all {", "    true, // TODO: the condition under which the request changes the record",
+          "    page' = page,", "    queued' = queued,", "    gone' = gone,", "  }" ]
+      end
+      arms = [ "view", *page.requests.map(&:name) ].flat_map { [ "    nondet r = RECORDS.oneOf()", "    #{_1}(r)," ] }
+      header + [ *requests, "",
+                 "  // The queue runs every job that waits. A job that refills a page leaves",
+                 "  // it fresh, and writes nothing for a record whose page no longer renders.",
+                 "  action drain: bool = all {",
+                 %(    page' = RECORDS.mapBy(r => if (queued.get(r) and not(gone.get(r))) "fresh" else page.get(r)),),
+                 "    queued' = RECORDS.mapBy(_ => false),", "    gone' = gone,", "  }", "",
+                 "  action step = any {", *arms, "    drain,", "  }", "",
+                 "  // When no job waits for a record, its cached page is not stale.",
+                 %(  val idle_page_is_fresh = RECORDS.forall(r => not(queued.get(r)) implies page.get(r) != "stale")),
+                 "  // A record whose page no longer renders has no cached page.",
+                 %(  val gone_record_has_no_page = RECORDS.forall(r => gone.get(r) implies page.get(r) == "none")),
+                 "}", "" ].join("\n")
+    end
+
+    # The driver of +page+: requests through integration sessions, the page
+    # read where caches_page writes it and compared with a fresh render, and
+    # the jobs run from the test adapter's queue.
+    #
+    # @rbs page: Page
+    # @rbs qnt: String
+    # @rbs from: String
+    # @rbs driver: String
+    # @rbs read: ^(String) -> Model
+    # @rbs return: String
+    def self.page_driver(page, qnt, from, driver, read)
+      model = page.model
+      requests = page.requests.map do |request|
+        "    when #{request.name.dump} then send_request(:#{request.route.verb.downcase}, #{request.path}) # #{request.route.handler}"
+      end
+      <<~RUBY
+        # A draft driver for #{qnt}, from `#{from}`.
+        # view asks for the page of the #{model.name} the pick r names as a reader
+        # who is not signed in, each request action sends its request for that
+        # record, and drain runs the jobs that wait. state reports, for #{RECORDS.join(' and ')},
+        # the cached page, whether a job that names the record waits, and whether
+        # its page still renders.
+        require "fileutils"
+        require "json"
+        require "tmpdir"
+
+        class #{driver}
+          # Text that differs on every render of one page, left out of both sides
+          # before they are compared. A Mismatch that shows a page stale after no
+          # change asks for one more, such as a time the page shows.
+          NOISE = [ /nonce="[^"]*"/, /<meta name="csrf-token" content="[^"]*"/, /name="authenticity_token" value="[^"]*"/ ].freeze
+
+          def step(action, picks)
+            record = @records[picks["r"]] if picks.key?("r")
+            case action
+            when "init"
+              clean
+              ActionController::Base.page_cache_directory = @pages = Dir.mktmpdir("pages")
+              queue.enqueued_jobs.clear
+              @records = {}
+        #{creation(model, variables(model), read).map { "      #{_1}" }.join("\n")}
+              # TODO: sign @writer in as a user who may send every request below.
+              @writer = session
+              @reader = session
+            # The web server serves a cached page without the app.
+            when "view" then @reader.get(page_path(record)) unless File.exist?(cached(record))
+            # Each request goes with no params. TODO: give each the params it needs;
+            # one that answers 400 or more raises and names itself.
+        #{requests.join("\n")}
+            when "drain" then drain
+            end
+          end
+
+          def state
+            records = #{RECORDS.inspect}.to_h { [ _1, @records[_1] ] }
+            rendered = records.transform_values { render(_1) }
+            {
+              "page" => records.to_h { |name, record| [ name, page(record, *rendered.fetch(name)) ] },
+              "queued" => records.transform_values { |record| queue.enqueued_jobs.any? { names?(_1, record) } },
+              "gone" => rendered.transform_values { |status, _| status != 200 },
+            }
+          end
+
+          # Takes the folder of cached pages away. The example calls it at the end.
+          def clean
+            FileUtils.rm_rf(@pages) if @pages
+          end
+
+          private
+            # A reader of its own, with no cookie. TODO: an app that answers only
+            # on its own host or over https says so here, with host! and https!.
+            def session = ActionDispatch::Integration::Session.new(Rails.application)
+
+            def queue = ActiveJob::Base.queue_adapter
+
+            # The path of the record's page, from #{page.route.verb} #{page.route.path}. TODO: build it as
+            # the app links the page when the path holds more than the record's param.
+            def page_path(record) = #{page.path}
+
+            # The file caches_page keeps the page in.
+            def cached(record) = File.join(@pages, "\#{page_path(record)}.html")
+
+            # A request that answers 400 or more changed nothing: it needs params,
+            # or the app refuses it, which is a guard of its action.
+            def send_request(verb, path, **options)
+              @writer.public_send(verb, path, **options)
+              status = @writer.response.status
+              raise "\#{verb.upcase} \#{path} answered \#{status}" if status >= 400
+            end
+
+            # Runs each job that waits now, as the queue would. A job that raises,
+            # as one for a deleted record may, fails there as it would in the
+            # queue, and the rest still run; the page it left shows in state. A
+            # job that one of them queues waits for the next drain.
+            def drain
+              jobs = queue.enqueued_jobs.dup
+              queue.enqueued_jobs.clear
+              jobs.each do |job|
+                ActiveJob::Base.execute(job)
+              rescue StandardError
+                nil
+              end
+            end
+
+            # Whether +job+ names +record+ among its arguments: the record itself,
+            # or the path of its page. TODO: read a job that names its record
+            # another way, such as by its id.
+            def names?(job, record)
+              arguments = JSON.generate(job.fetch(:args))
+              [ record.to_global_id.to_s, page_path(record) ].any? { arguments.include?(_1.to_json) }
+            end
+
+            # What a reader who is not signed in gets now, with caching off so the
+            # request caches nothing: its status, and its body without the noise.
+            def render(record)
+              caching = ActionController::Base.perform_caching
+              ActionController::Base.perform_caching = false
+              reader = session
+              reader.get(page_path(record))
+              [ reader.response.status, quiet(reader.response.body) ]
+            ensure
+              ActionController::Base.perform_caching = caching
+            end
+
+            def page(record, status, body)
+              return "none" unless File.exist?(cached(record))
+
+              status == 200 && quiet(File.read(cached(record))) == body ? "fresh" : "stale"
+            end
+
+            def quiet(text) = NOISE.reduce(text) { |kept, noise| kept.gsub(noise, "") }
+        end
+      RUBY
+    end
+
+    # The lines that create the records of +model+ the driver names r1 and
+    # r2, after the records each belongs_to of +variables+ names.
+    #
+    # @rbs model: Model
+    # @rbs variables: Array[Variable]
+    # @rbs read: ^(String) -> Model
+    # @rbs return: Array[String]
+    def self.creation(model, variables, read)
+      numbers = RECORDS.each_with_index.to_h { [ _1, _2 + 1 ] }
+      created = variables.filter_map(&:reference).flat_map do |reference|
+        (1..RECORDS.size).flat_map { other(read.(reference.class_name), "#{reference.name}#{_1}", numbers, read) }
+      end
+      own = RECORDS.each_with_index.map do |record, index|
+        create(model, record, variables.select(&:required).map { format(_1.write, _1.initial[index].inspect) })
+      end
+      created + own
     end
 
     # The lines that create +name+, a record of +model+ that the draft's
@@ -459,30 +886,48 @@ module QuintDriver
       "@records[#{name.dump}] = #{model.name}.create!#{"(#{attributes.join(', ')})" if attributes.any?}"
     end
 
+    # The lines of an RSpec example that put a stand-in in place of each call
+    # +model+ makes outside the app.
+    #
     # @rbs model: Model
-    # @rbs dir: String
-    # @rbs file: String
-    # @rbs helper: String
     # @rbs return: String
-    def self.rspec(model, dir, file, helper)
-      stand_ins = model.outside.empty? ? "" : <<~RUBY.gsub(/^(?=.)/, "  ")
+    def self.rspec_stand_ins(model)
+      return "" if model.outside.empty?
+
+      <<~RUBY.gsub(/^(?=.)/, "  ")
 
         # #{model.name} calls these outside the app; the driver stands in for them.
         before do
         #{model.outside.map { |constant, method| "  allow(#{constant}).to receive(:#{method}) { |*args| driver.outside(#{"#{constant}.#{method}".dump}, *args) }" }.join("\n")}
         end
       RUBY
+    end
+
+    # An RSpec example that replays Quint's traces of the spec at
+    # +dir+/+file+.qnt on a +driver+ and checks each expectation on every
+    # path. +from+ is the command that drafted it, +about+ what it holds to
+    # the spec, and +setup+ the lines that set each example up.
+    #
+    # @rbs from: String
+    # @rbs about: String
+    # @rbs driver: String
+    # @rbs dir: String
+    # @rbs file: String
+    # @rbs helper: String
+    # @rbs setup: String
+    # @rbs return: String
+    def self.rspec(from:, about:, driver:, dir:, file:, helper:, setup:)
       <<~RUBY
-        # A draft example for #{dir}/#{file}.qnt, from `quint_driver draft #{model.name}`.
+        # A draft example for #{dir}/#{file}.qnt, from `#{from}`.
         # Its first run fails; #{file}.qnt says how to read the failure.
         require "#{helper}"
         require "quint_driver"
         require_relative "#{file}_driver"
 
-        RSpec.describe "#{model.name}, held to #{file}.qnt" do
+        RSpec.describe "#{about}, held to #{file}.qnt" do
           qnt = Rails.root.join("#{dir}/#{file}.qnt").to_s
-          let(:driver) { #{model.name.delete(':')}Driver.new }
-        #{stand_ins}
+          let(:driver) { #{driver}.new }
+        #{setup}
           # Each trace starts from an empty database.
           def rolled_back
             ActiveRecord::Base.transaction(requires_new: true, joinable: false) do
@@ -520,11 +965,11 @@ module QuintDriver
     # each stand-in in place of the method itself and puts the method back.
     #
     # @rbs model: Model
-    # @rbs dir: String
-    # @rbs file: String
     # @rbs return: String
-    def self.minitest(model, dir, file)
-      stand_ins = model.outside.empty? ? "" : <<~RUBY.gsub(/^(?=.)/, "  ")
+    def self.minitest_stand_ins(model)
+      return "" if model.outside.empty?
+
+      <<~RUBY.gsub(/^(?=.)/, "  ")
 
         # #{model.name} calls these outside the app; the driver stands in for them.
         setup do
@@ -535,18 +980,30 @@ module QuintDriver
 
         teardown { @originals.each { |constant, name, original| constant.define_singleton_method(name, original) } }
       RUBY
+    end
+
+    # The Minitest test that does what Draft.rspec's example does, its class
+    # named after +driver+.
+    #
+    # @rbs from: String
+    # @rbs driver: String
+    # @rbs dir: String
+    # @rbs file: String
+    # @rbs setup: String
+    # @rbs return: String
+    def self.minitest(from:, driver:, dir:, file:, setup:)
       <<~RUBY
-        # A draft test for #{dir}/#{file}.qnt, from `quint_driver draft #{model.name}`.
+        # A draft test for #{dir}/#{file}.qnt, from `#{from}`.
         # Its first run fails; #{file}.qnt says how to read the failure.
         require "test_helper"
         require "quint_driver"
         require_relative "#{file}_driver"
 
-        class #{model.name.delete(':')}QuintTest < ActiveSupport::TestCase
+        class #{driver.delete_suffix('Driver')}QuintTest < ActiveSupport::TestCase
           QNT = Rails.root.join("#{dir}/#{file}.qnt").to_s
 
-          setup { @driver = #{model.name.delete(':')}Driver.new }
-        #{stand_ins}
+          setup { @driver = #{driver}.new }
+        #{setup}
           # Each trace starts from an empty database.
           def rolled_back
             ActiveRecord::Base.transaction(requires_new: true, joinable: false) do
@@ -677,6 +1134,7 @@ module QuintDriver
     def self.quint_name(name) = RESERVED.include?(name) ? "#{name}_" : name
 
     private_class_method :actions, :spec, :driver, :other, :create, :rspec, :minitest, :writers, :calls,
-                         :records_of, :set, :initial, :literal, :quint_name
+                         :records_of, :set, :initial, :literal, :quint_name, :reached, :path_code, :file_name,
+                         :page_spec, :page_driver, :creation, :rspec_stand_ins, :minitest_stand_ins
   end
 end

@@ -7,20 +7,22 @@
 # with the reason when the spec does not compile or its step action cannot
 # be driven. `quint_driver draft MODEL`, run in a Rails app's root, writes a
 # spec, a driver and an example for one model that run at once; their first
-# run fails with a Mismatch that names what to write into the spec.
+# run fails with a Mismatch that names what to write into the spec. With
+# --page-cache, they hold the model's cached page and the jobs that refill it.
 require "optparse"
 require_relative "../lib/quint_driver"
 
 usage = <<~USAGE
   usage: quint_driver targets [APP] [--top N]
          quint_driver outline SPEC.qnt [--main MODULE] [--step ACTION]
-         quint_driver draft MODEL
+         quint_driver draft MODEL [--page-cache]
 USAGE
-options = { step: "step", top: 10 }
+options = { step: "step", top: 10, page_cache: false }
 parser = OptionParser.new(usage) do |o|
   o.on("--main MODULE", "outline: the module to read; the file's name by default") { options[:main] = _1 }
   o.on("--step ACTION", "outline: the step action; step by default") { options[:step] = _1 }
   o.on("--top N", Integer, "targets: how many files to show; 10 by default") { options[:top] = _1 }
+  o.on("--page-cache", "draft: the model's cached page and the jobs that refill it, not its columns") { options[:page_cache] = true }
 end
 command, path = parser.parse(ARGV)
 
@@ -43,7 +45,7 @@ when "outline"
 when "draft"
   abort usage unless path
   begin
-    written = QuintDriver::Draft.run(".", path)
+    written = QuintDriver::Draft.run(".", path, page_cache: options[:page_cache])
   rescue ArgumentError => e
     abort e.message
   end

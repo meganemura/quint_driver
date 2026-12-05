@@ -123,6 +123,59 @@ class DraftTest < Minitest::Test
     end
   end
 
+  def page
+    route = ->(verb, path, handler) { Draft::Route.new(verb, path, handler) }
+    refill = QuintDriver::Targets::Hit.new("deferred", "app/controllers/reviews_controller.rb", 5, "RefillPageJob.perform_later(product_path(product))")
+    Draft::Page.new(model("Product", [ column("name", "string", null: false) ], required: %w[name]),
+                    route.("GET", "/products/:id", "ProductsController#show"), '"/products/#{record.to_param}"',
+                    [ Draft::Request.new("restock_product", route.("POST", "/products/:id/restock", "ProductsController#restock"),
+                                         '"/products/#{record.to_param}/restock"', []),
+                      Draft::Request.new("create_review", route.("POST", "/products/:product_id/reviews", "ReviewsController#create"),
+                                         '"/products/#{record.to_param}/reviews"', [ refill ]) ])
+  end
+
+  # view and drain say what a page cache and a queue do, each request
+  # changes nothing, and the expectations say no page is stale while no
+  # job waits for it, and no gone record keeps one.
+  def test_the_page_draft_runs_view_drain_and_a_request_that_changes_nothing
+    files = Draft.page_files(page, helper: "rails_helper", read: ->(name) { flunk "read #{name}" })
+
+    Dir.mktmpdir do |folder|
+      spec = compile(files, folder)
+      model = spec.model
+
+      assert_equal %w[spec/quint/product_page.qnt spec/quint/product_page_driver.rb spec/quint/product_page_spec.rb], files.keys
+      assert_equal [ [ "view", %w[r] ], [ "restock_product", %w[r] ], [ "create_review", %w[r] ], [ "drain", [] ] ],
+                   spec.rules("step").map { [ _1.action, _1.domains.keys.sort ] }
+      assert_equal %w[idle_page_is_fresh gone_record_has_no_page], spec.expectations
+      model.step("init", {})
+      model.step("view", { "r" => "r1" })
+      viewed = model.state
+      assert_equal({ "r1" => "fresh", "r2" => "none" }, viewed["page"])
+      model.step("create_review", { "r" => "r1" })
+      assert_equal viewed, model.state
+      model.enter({ "page" => { "r1" => "stale", "r2" => "stale" }, "queued" => { "r1" => true, "r2" => true }, "gone" => { "r1" => false, "r2" => true } })
+      model.step("drain", {})
+      assert_equal({ "page" => { "r1" => "fresh", "r2" => "stale" }, "queued" => { "r1" => false, "r2" => false }, "gone" => { "r1" => false, "r2" => true } }, model.state)
+      model.enter({ "page" => { "r1" => "stale", "r2" => "fresh" }, "queued" => { "r1" => false, "r2" => false }, "gone" => { "r1" => false, "r2" => true } })
+      assert_equal({ "idle_page_is_fresh" => false, "gone_record_has_no_page" => false }, model.observe(spec.expectations))
+
+      assert_includes files["spec/quint/product_page.qnt"], "  // deferred app/controllers/reviews_controller.rb:5  RefillPageJob.perform_later(product_path(product))\n"
+      driver = files["spec/quint/product_page_driver.rb"]
+      assert_includes driver, %(when "create_review" then send_request(:post, "/products/\#{record.to_param}/reviews") # ReviewsController#create)
+      assert_includes driver, %(def page_path(record) = "/products/\#{record.to_param}")
+      assert_includes files["spec/quint/product_page_spec.rb"], "ActionController::Base.perform_caching = true"
+    end
+  end
+
+  def test_an_app_with_no_spec_folder_gets_a_minitest_draft_of_the_page
+    files = Draft.page_files(page, helper: "test_helper", read: ->(name) { flunk "read #{name}" })
+
+    assert_equal %w[test/quint/product_page.qnt test/quint/product_page_driver.rb test/quint/product_page_test.rb], files.keys
+    assert_includes files["test/quint/product_page_test.rb"], "class ProductPageQuintTest < ActiveSupport::TestCase"
+    assert_includes files["test/quint/product_page.qnt"], "Run `bin/rails test test/quint/product_page_test.rb`."
+  end
+
   def test_the_draft_runs_only_in_the_root_of_a_rails_app
     Dir.mktmpdir do |folder|
       error = assert_raises(ArgumentError) { Draft.run(folder, "Parcel") }
@@ -180,6 +233,7 @@ class DraftTest < Minitest::Test
 
           printed = %w[Parcel IntakeRow].to_h { [ _1, sh("bundle", "exec", "quint_driver", "draft", _1, chdir: rspec) ] }
           printed["again"] = sh("bundle", "exec", "quint_driver", "draft", "Parcel", chdir: rspec)
+          printed["page"] = sh("bundle", "exec", "quint_driver", "draft", "Parcel", "--page-cache", chdir: rspec)
           printed["Minitest"] = sh("bundle", "exec", "quint_driver", "draft", "Parcel", chdir: minitest)
           printed["enum"] = sh("bundle", "exec", "quint_driver", "draft", "IntakeRow", chdir: minitest)
           sh("bundle", "exec", "rspec", "spec/quint", "--format", "json", "--out", "examples.json", chdir: rspec)
@@ -240,6 +294,15 @@ class DraftTest < Minitest::Test
     refute status.success?
     assert_equal "quint: spec/quint/parcel.qnt and spec/quint/parcel_driver.rb and spec/quint/parcel_spec.rb exist; " \
                  "draft writes only new files, so move them away first\n", printed
+  end
+
+  # The depot caches no page, so the page-cache draft has nothing to hold.
+  def test_the_page_draft_refuses_an_app_with_no_page_cache
+    printed, status = drafted.printed.fetch("page")
+
+    refute status.success?
+    assert_equal "quint: draft --page-cache holds the pages caches_page writes under ActionController::Base.page_cache_directory, " \
+                 "and this app has no page_cache_directory\n", printed
   end
 
   def test_an_app_without_a_spec_folder_gets_a_minitest_draft

@@ -235,6 +235,41 @@ next: bundle exec rspec spec/quint/parcel_spec.rb; its first run fails, and spec
 トレースが一致したら、期待することを仕様に真偽値の `val` として書きます。
 すると example の 2 つ目のテストが、4 ステップまでのすべての道筋でそれぞれを [`Quint.verify`](#n-ステップまでのすべての道筋を確かめる) で確かめます。
 
+## キャッシュしたページの仕様の下書きを作る
+
+`quint_driver draft MODEL --page-cache` は、`caches_page` が各レコードについて保持するページと、それを書き直すジョブについて、同じ 3 つのファイルを書き出します。
+
+```sh
+QUINT=quint bundle exec quint_driver draft Product --page-cache
+```
+
+```text
+wrote spec/quint/product_page.qnt
+wrote spec/quint/product_page_driver.rb
+wrote spec/quint/product_page_spec.rb
+next: bundle exec rspec spec/quint/product_page_spec.rb; its first run fails, and spec/quint/product_page.qnt says what to write
+```
+
+仕様は、レコード `r1` と `r2` について、キャッシュされたページ(`"none"`、`"fresh"`、`"stale"` のいずれか)、そのレコードを名指すジョブが待っているかどうか、ページが 200 以外を返すかどうかを持ちます。
+`view` はサインインしていない読者としてページを求め、`drain` は待っているすべてのジョブを実行します。
+パスがレコードを名指すルート、またはコントローラーのアクションがキャッシュの行や `targets` が印を付けたジョブに届くルートは、それぞれすべての変数をそのままにするアクションになります。
+下書きには 2 つの期待が付きます。
+書き直すジョブが待っていない間はどのページも古くないこと、削除されたレコードはページを持たないことです。
+最初の実行は、リクエストが変えたものを示す `Mismatch` で失敗します。
+
+```text
+quint: after step 2 `destroy_product` {"r" => "r2"}, the driver differs from the trace
+  gone: trace {"r1" => false, "r2" => false}, driver {"r1" => false, "r2" => true}
+steps:
+  init {}
+  drain {}
+  destroy_product {"r" => "r2"}
+```
+
+モデルのときと同じように、各変化をそのアクションに書きます。
+トレースが一致すると、`Quint.verify` が、ページを変えるのに書き直すジョブを積まないリクエストを示します。
+アプリの `ActionController::Base` は、actionpack-page_caching gem が加える `page_cache_directory` を持つ必要があります。
+
 ## もっと大きな仕様:拒否と選択
 
 クイックスタートの仕様は、1 つのレコードと 1 つの変数を持ちます。

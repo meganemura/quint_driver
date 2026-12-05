@@ -13,6 +13,13 @@ module QuintDriver
   # and app/models as text would mean redoing what Rails resolves: table
   # names, enums, the constant an inclusion names, whether a belongs_to may
   # be nil. Only Draft.boot loads the app, so this file needs no Rails.
+  #
+  # With page_cache:, the draft holds the model's cached page and the jobs
+  # that refill it instead of its columns: a page each record has or not,
+  # fresh or stale, a job that names the record waiting or not, and a page
+  # that still renders or not. Reading a page and running a queue is the
+  # same for every app, so view and drain say what they do; each request
+  # the routes send to the record starts as changing nothing.
   module Draft
     # The model's records the driver creates, by name: two, so a Mismatch
     # shows which record an action changed and which it left.
@@ -186,14 +193,79 @@ module QuintDriver
       def members: () -> [ :name, :comment, :runs, :call, :picks ]
     end
 
+    # A route of the app: its verb, its path with the optional parts left
+    # out, such as (.:format), and the controller action it reaches, as
+    # ProductsController#update.
+    class Route < Data
+      attr_reader verb(): String
+
+      attr_reader path(): String
+
+      attr_reader handler(): String
+
+      def self.new: (String verb, String path, String handler) -> instance
+                  | (verb: String, path: String, handler: String) -> instance
+
+      def self.members: () -> [ :verb, :path, :handler ]
+
+      def members: () -> [ :verb, :path, :handler ]
+    end
+
+    # A request that may change what a cached page shows: the name of its
+    # action in the spec, its route, the Ruby string that builds its path
+    # for `record`, and the lines its controller action reaches that cache a
+    # page or queue a job.
+    class Request < Data
+      attr_reader name(): String
+
+      attr_reader route(): Route
+
+      attr_reader path(): String
+
+      attr_reader hits(): Array[Targets::Hit]
+
+      def self.new: (String name, Route route, String path, Array[Targets::Hit] hits) -> instance
+                  | (name: String, route: Route, path: String, hits: Array[Targets::Hit]) -> instance
+
+      def self.members: () -> [ :name, :route, :path, :hits ]
+
+      def members: () -> [ :name, :route, :path, :hits ]
+    end
+
+    # What the page-cache draft reads of an app: the model, the route of the
+    # model's page, the Ruby string that builds the page's path for `record`,
+    # and the requests that may change the page.
+    class Page < Data
+      attr_reader model(): Model
+
+      attr_reader route(): Route
+
+      attr_reader path(): String
+
+      attr_reader requests(): Array[Request]
+
+      def self.new: (Model model, Route route, String path, Array[Request] requests) -> instance
+                  | (model: Model, route: Route, path: String, requests: Array[Request]) -> instance
+
+      def self.members: () -> [ :model, :route, :path, :requests ]
+
+      def members: () -> [ :model, :route, :path, :requests ]
+    end
+
+    # A line that queues a job, the one kind of deferred work that can write
+    # a page again; a mail or a commit hook cannot.
+    JOB: Regexp
+
     # Boots the app at +root+, reads the model +name+, and writes its draft
     # with RSpec when the app has a spec folder and with Minitest when it
-    # has none. Returns the paths it wrote.
+    # has none; with +page_cache+, the draft of its cached page. Returns the
+    # paths it wrote.
     #
     # @rbs root: String
     # @rbs name: String
+    # @rbs page_cache: bool
     # @rbs return: Array[String]
-    def self.run: (String root, String name) -> Array[String]
+    def self.run: (String root, String name, ?page_cache: bool) -> Array[String]
 
     # Loads the Rails app at +root+ in the test environment, and loads the
     # test database's schema as the app's specs do, since a model reads its
@@ -209,6 +281,39 @@ module QuintDriver
     # @rbs root: String
     # @rbs return: Model
     def self.read: (String name, String root) -> Model
+
+    # The page of the model +name+ as the loaded app at +root+ routes it, a
+    # GET to its controller's show, and each request that may change what
+    # the page shows: one whose path names a record of the model, or whose
+    # controller action reaches a line Targets marks as a cache, or as
+    # deferred work that queues a job. The draft reads the page where
+    # caches_page writes it, so an app with no page_cache_directory is
+    # refused.
+    #
+    # @rbs name: String
+    # @rbs root: String
+    # @rbs return: Page
+    def self.page: (String name, String root) -> Page
+
+    # The +hits+ that +action+ of the controller class +klass+ reaches:
+    # those in its own body, and those in a method of the app that its body
+    # calls by name, one call down, such as a refill a parent controller
+    # defines.
+    #
+    # @rbs klass: untyped
+    # @rbs action: String
+    # @rbs root: String
+    # @rbs hits: Array[Targets::Hit]
+    # @rbs return: Array[Targets::Hit]
+    def self.reached: (untyped klass, String action, String root, Array[Targets::Hit] hits) -> Array[Targets::Hit]
+
+    # The Ruby string that builds +path+ for `record`: the record's param
+    # for each param of +names+, and TODO for any other.
+    #
+    # @rbs path: String
+    # @rbs names: Array[String]
+    # @rbs return: String
+    def self.path_code: (String path, Array[String] names) -> String
 
     # The variables of the spec for +model+'s columns, its timestamps left
     # out, each with a value for each of +records+, by name and number. A
@@ -234,6 +339,23 @@ module QuintDriver
     # @rbs read: ^(String) -> Model
     # @rbs return: Hash[String, String]
     def self.files: (Model model, helper: String, read: ^(String) -> Model) -> Hash[String, String]
+
+    # The spec, the driver and the example for +page+, by path under the
+    # app's root, as files writes them for a model: the example and its
+    # loop are the same, with page caching turned on around it.
+    #
+    # @rbs page: Page
+    # @rbs helper: String
+    # @rbs read: ^(String) -> Model
+    # @rbs return: Hash[String, String]
+    def self.page_files: (Page page, helper: String, read: ^(String) -> Model) -> Hash[String, String]
+
+    # The name of +model+'s files, as Parcel or IntakeRow gives parcel or
+    # intake_row.
+    #
+    # @rbs model: Model
+    # @rbs return: String
+    def self.file_name: (Model model) -> String
 
     # Writes +files+ under +root+, none over a file that exists, and returns
     # their paths.
@@ -273,6 +395,38 @@ module QuintDriver
     # @rbs return: String
     def self.driver: (Model model, String qnt, Array[Variable] variables, Array[Action] actions, ^(String) -> Model read) -> String
 
+    # The spec of +page+: view and drain say what a page cache and a queue
+    # do, each request leaves every variable as it was, and two
+    # expectations say what a page cache owes its readers.
+    #
+    # @rbs page: Page
+    # @rbs file: String
+    # @rbs from: String
+    # @rbs command: String
+    # @rbs return: String
+    def self.page_spec: (Page page, String file, String from, String command) -> String
+
+    # The driver of +page+: requests through integration sessions, the page
+    # read where caches_page writes it and compared with a fresh render, and
+    # the jobs run from the test adapter's queue.
+    #
+    # @rbs page: Page
+    # @rbs qnt: String
+    # @rbs from: String
+    # @rbs driver: String
+    # @rbs read: ^(String) -> Model
+    # @rbs return: String
+    def self.page_driver: (Page page, String qnt, String from, String driver, ^(String) -> Model read) -> String
+
+    # The lines that create the records of +model+ the driver names r1 and
+    # r2, after the records each belongs_to of +variables+ names.
+    #
+    # @rbs model: Model
+    # @rbs variables: Array[Variable]
+    # @rbs read: ^(String) -> Model
+    # @rbs return: Array[String]
+    def self.creation: (Model model, Array[Variable] variables, ^(String) -> Model read) -> Array[String]
+
     # The lines that create +name+, a record of +model+ that the draft's
     # model points to, after one record of its own for each belongs_to it
     # needs, named after it. Each record takes the next number, so a unique
@@ -293,21 +447,45 @@ module QuintDriver
     # @rbs return: String
     def self.create: (Model model, String name, Array[String] attributes) -> String
 
+    # The lines of an RSpec example that put a stand-in in place of each call
+    # +model+ makes outside the app.
+    #
     # @rbs model: Model
+    # @rbs return: String
+    def self.rspec_stand_ins: (Model model) -> String
+
+    # An RSpec example that replays Quint's traces of the spec at
+    # +dir+/+file+.qnt on a +driver+ and checks each expectation on every
+    # path. +from+ is the command that drafted it, +about+ what it holds to
+    # the spec, and +setup+ the lines that set each example up.
+    #
+    # @rbs from: String
+    # @rbs about: String
+    # @rbs driver: String
     # @rbs dir: String
     # @rbs file: String
     # @rbs helper: String
+    # @rbs setup: String
     # @rbs return: String
-    def self.rspec: (Model model, String dir, String file, String helper) -> String
+    def self.rspec: (from: String, about: String, driver: String, dir: String, file: String, helper: String, setup: String) -> String
 
     # Minitest has no partial double in Rails' test helper, so the test puts
     # each stand-in in place of the method itself and puts the method back.
     #
     # @rbs model: Model
+    # @rbs return: String
+    def self.minitest_stand_ins: (Model model) -> String
+
+    # The Minitest test that does what Draft.rspec's example does, its class
+    # named after +driver+.
+    #
+    # @rbs from: String
+    # @rbs driver: String
     # @rbs dir: String
     # @rbs file: String
+    # @rbs setup: String
     # @rbs return: String
-    def self.minitest: (Model model, String dir, String file) -> String
+    def self.minitest: (from: String, driver: String, dir: String, file: String, setup: String) -> String
 
     # The public methods of +model+ written under +root+ whose body has a
     # line Targets counts as a write, with their +calls+, and the bang

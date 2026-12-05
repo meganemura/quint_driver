@@ -189,6 +189,34 @@ The draft says nothing true yet. Each action leaves every variable as it was, be
 
 Write that change into the action, and run the example again. A step that raises in the app's code asks for a guard. When the traces agree, write what you expect as boolean `val`s in the spec. The example's second test then checks each one on every path of up to 4 steps with [`Quint.verify`](#check-every-path-up-to-n-steps).
 
+## Draft a spec of a cached page
+
+`quint_driver draft MODEL --page-cache` writes the same three files for the page that `caches_page` keeps of each record, and for the jobs that refill it:
+
+```sh
+QUINT=quint bundle exec quint_driver draft Product --page-cache
+```
+
+```text
+wrote spec/quint/product_page.qnt
+wrote spec/quint/product_page_driver.rb
+wrote spec/quint/product_page_spec.rb
+next: bundle exec rspec spec/quint/product_page_spec.rb; its first run fails, and spec/quint/product_page.qnt says what to write
+```
+
+The spec holds, for the records `r1` and `r2`, the cached page (`"none"`, `"fresh"` or `"stale"`), whether a job that names the record waits, and whether the page no longer answers 200. `view` asks for the page as a reader who is not signed in, and `drain` runs every job that waits. Each other route whose path names the record, or whose controller action reaches a cache line or a job that `targets` marks, is an action that leaves every variable as it was. Two expectations come with the draft: no page is stale while no job waits to refill it, and a deleted record has no page. The first run fails with a `Mismatch` that names what a request changed:
+
+```text
+quint: after step 2 `destroy_product` {"r" => "r2"}, the driver differs from the trace
+  gone: trace {"r1" => false, "r2" => false}, driver {"r1" => false, "r2" => true}
+steps:
+  init {}
+  drain {}
+  destroy_product {"r" => "r2"}
+```
+
+Write each change into its action, as for a model. When the traces agree, `Quint.verify` names a request that changes the page and queues no job to refill it. The app's `ActionController::Base` must have a `page_cache_directory`, as the actionpack-page_caching gem adds.
+
 ## A bigger spec: refusals and picks
 
 The quick start's spec has one record and one variable. This spec of the same app has two loans of one borrower, picks the amount and the officer for each action, and compares the outcome of every call too. The driver keeps the id each loan of the spec got, and reads the rows back as the spec's variables. `Loan#approve(officer)` refuses a loan that is already approved, one over the borrower's limit, and one above 10000 cents when the officer is not senior:

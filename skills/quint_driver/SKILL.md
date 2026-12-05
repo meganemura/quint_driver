@@ -5,6 +5,8 @@ description: Use when testing a Ruby system against a Quint spec with the quint_
 
 # quint_driver
 
+When a change touches a cached page or a job that refills one, run `bundle exec quint_driver draft MODEL --page-cache` in the app's root first, and loop as "Draft from a cached page" says.
+
 quint_driver runs a Ruby system the way a Quint spec says and compares the two after every step. You write the spec and a driver. Quint or Hegel chooses the steps. A disagreement raises `QuintDriver::Mismatch` with the steps that reproduce it.
 
 In a Rails app, take this path: for one model, start from the draft that "Draft from a model" writes; for a hunt, pick code from "Choose a target", write its actions and expectations as "Hunt for bugs" says and shape them by section 1, print a driver to fill with `bundle exec quint_driver outline spec/quint/<name>.qnt` (section 2), write the driver and the example as "In a Rails app with RSpec" shows, then aim `violate:` at each expectation and read each `Violated` as "Hunt for bugs" says.
@@ -54,6 +56,41 @@ The first run of the depot's `Parcel`:
 
 `assign_to` then says `compartment_id' = compartment_id.set(r, compartment)`. The command reads the schema of the test database through ActiveRecord, and was tried only on apps with `db/schema.rb`. The two columns of a polymorphic `belongs_to` are plain values, with no record behind them. A `has_one` adds no variable, because its foreign key is a column of the other table.
 
+## Draft from a cached page
+
+`bundle exec quint_driver draft Product --page-cache` writes `spec/quint/product_page.qnt`, `product_page_driver.rb` and `product_page_spec.rb`, or a Minitest test, for the page that `caches_page` keeps of each record and the jobs that refill it. The page is the GET route to the model's `show`. Each other route is a request action when its path names the record, or when its controller action reaches a `cache` line or a job that `targets` marks. The spec holds three variables for `r1` and `r2`: `page` is `"none"`, `"fresh"` or `"stale"`, `queued` says a job that names the record waits, and `gone` says the page no longer answers 200. `view` (a reader who is not signed in asks for the page) and `drain` (the queue runs every job that waits) are written. Each request leaves every variable as it was, behind a guard that is a TODO. The expectations are `idle_page_is_fresh` and `gone_record_has_no_page`. Run the command it prints, and loop:
+
+1. A `Mismatch` names what a request changed. A request that changes what the page shows sets `page' = changed(r)`, and one that queues a refill sets `queued' = queued.set(r, true)`.
+2. A `StepRaised` such as `PATCH /products/2 answered 400` asks for params on the request's `when` line in the driver. A 404 for a deleted record asks for the guard `not(gone.get(r))`.
+3. When the traces agree, a `Violated` of `idle_page_is_fresh` names a request that changes the page and queues no refill.
+
+The first run in `test/fixture/shop`:
+
+```text
+quint: after step 2 `destroy_product` {"r" => "r2"}, the driver differs from the trace
+  gone: trace {"r1" => false, "r2" => false}, driver {"r1" => false, "r2" => true}
+steps:
+  init {}
+  drain {}
+  destroy_product {"r" => "r2"}
+```
+
+With 11 lines of the spec and the params of 2 requests written, the replay passes and `Quint.verify` raises:
+
+```text
+quint: the system agreed with the spec at every step, and the expectation `idle_page_is_fresh` does not hold after step 2 `restock_product` {"r" => "r1"}
+steps:
+  init {}
+  view {"r" => "r1"}
+  restock_product {"r" => "r1"}
+state:
+  gone: {"r1" => false, "r2" => false}
+  page: {"r1" => "stale", "r2" => "none"}
+  queued: {"r1" => false, "r2" => false}
+```
+
+The command refuses an app whose `ActionController::Base` has no `page_cache_directory`, which the actionpack-page_caching gem adds. It drafts no `Rails.cache` entry and no action cache.
+
 ## Choose a target
 
 To find bugs, model code where two places must change together and something can go wrong between them:
@@ -96,7 +133,7 @@ app/controllers/releases_controller.rb: transaction, rescue, outside
 
 The depot's four planted bugs sit in these three files. The kinds are `transaction`, `rescue`, `unchecked-save` (a save or update without `!` as a statement), `answers-false` (a method that answers `false` on failure), `dropped-result` (a call, as a statement, of a method with one of the two before it), `skips-callbacks` (`update_all`, `delete_all` and the like), `counter-write`, `retry`, `cache` (`Rails.cache` writes and deletes, `_multi` ones too, and page or action caching), `deferred` (an Active Job or Sidekiq job or a mail run later, a commit hook, and `limits_concurrency` and `set(wait:)`, which decide when and how often it runs), `outside` (an HTTP client, a class named Api or Client, an HTTP verb such as `post` or `delete` sent to a path or a URL or by a client: `client`, `conn`, `connection` or `http`, a name that ends in one of them after `_` such as `stripe_client`, or http.rb's `HTTP`; a broadcast, or an error class of the app's own, which is how a service says it can fail), and `check-then-write` (a write to a row or a file after an `if` or `unless` that reads stored state, in a method that takes no lock). Comments, strings and heredocs are skipped. A hit is a line to read, not a bug. A `check-then-write` is where two requests can both pass the check before either writes: split each request into its read and its write with `QuintDriver::Hold`, as "A request another one comes between" shows. When nothing matches, the command says so and names what to read instead; it does not mean a hunt cannot pay. Read the top files and ask of each: which entry points reach it, what do they write, and what can fail between two of the writes. Each answer that names two writes and a failure between them is an action with a pick, and the state after the failure is an expectation.
 
-The test environment caches nothing and runs no queue, so a driver for a `cache` or a `deferred` hit must turn them on to read them. Set `ActionController::Base.perform_caching = true` and a `page_cache_directory` of the driver's own (put both back after the run), and set `ActiveJob::Base.queue_adapter` to an `ActiveJob::QueueAdapters::TestAdapter` so each job waits in `enqueued_jobs`; for a Sidekiq job, `require "sidekiq/testing"` and `Sidekiq::Testing.fake!` keep each one in its class's `jobs`. Report the cached paths and the waiting jobs as spec variables; a step that runs the waiting jobs is an action, so the spec picks when they run against the other actions. The test adapter applies no `limits_concurrency`; model what the limit should do, and the driver shows what the code enqueued.
+The test environment caches nothing and runs no queue, so a driver for a `cache` or a `deferred` hit must turn them on to read them, as the driver that "Draft from a cached page" writes does. Set `ActionController::Base.perform_caching = true` and a `page_cache_directory` of the driver's own (put both back after the run), and set `ActiveJob::Base.queue_adapter` to an `ActiveJob::QueueAdapters::TestAdapter` so each job waits in `enqueued_jobs`; for a Sidekiq job, `require "sidekiq/testing"` and `Sidekiq::Testing.fake!` keep each one in its class's `jobs`. Report the cached paths and the waiting jobs as spec variables; a step that runs the waiting jobs is an action, so the spec picks when they run against the other actions. The test adapter applies no `limits_concurrency`; model what the limit should do, and the driver shows what the code enqueued.
 
 On another test app with four planted bugs, the command listed seven files: six of them hold part of a bug, the seventh is the payment client, and each bug's line where the failure is dropped is a hit. On a real app whose every write goes through one locked aggregate, no file gathered more than three kinds, and the three in the top file were the lock, its version counter and the broadcast after it. When no file brings together a failure (`rescue`, `answers-false`, `retry`, `outside`) and two writes, the hunt pays less: model the aggregate's commands and the promises the README makes about them, or spend the time elsewhere.
 
