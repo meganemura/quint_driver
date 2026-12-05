@@ -1,7 +1,8 @@
 #!/usr/bin/env ruby
 # The quint_driver command.
 # `quint_driver targets [APP]` ranks the files of an app where a hunt pays,
-# with the lines to read first. `quint_driver outline SPEC.qnt` prints a
+# with the lines to read first, and ends with the draft to run when a line
+# keeps a cached page. `quint_driver outline SPEC.qnt` prints a
 # driver to start from: the actions with their picks, the variables state
 # reports with the shape of each value, and the expectations. It exits 1
 # with the reason when the spec does not compile or its step action cannot

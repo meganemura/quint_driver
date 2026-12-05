@@ -238,6 +238,7 @@ next: bundle exec rspec spec/quint/parcel_spec.rb; its first run fails, and spec
 ## キャッシュしたページの仕様の下書きを作る
 
 `quint_driver draft MODEL --page-cache` は、`caches_page` が各レコードについて保持するページと、それを書き直すジョブについて、同じ 3 つのファイルを書き出します。
+`quint_driver targets` は、印を付けた行がページを保持するとき、このコマンドで出力を終えます。
 
 ```sh
 QUINT=quint bundle exec quint_driver draft Product --page-cache

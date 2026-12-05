@@ -191,7 +191,7 @@ Write that change into the action, and run the example again. A step that raises
 
 ## Draft a spec of a cached page
 
-`quint_driver draft MODEL --page-cache` writes the same three files for the page that `caches_page` keeps of each record, and for the jobs that refill it:
+`quint_driver draft MODEL --page-cache` writes the same three files for the page that `caches_page` keeps of each record, and for the jobs that refill it. `quint_driver targets` ends with this command when a line it marks keeps a page:
 
 ```sh
 QUINT=quint bundle exec quint_driver draft Product --page-cache

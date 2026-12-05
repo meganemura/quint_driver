@@ -72,6 +72,10 @@ module QuintDriver
     # not its own, so a call counts only where it names the method's class.
     COMMON = %w[call perform run process execute save update create destroy].freeze #: Array[String]
 
+    # A cache hit that keeps a page as a file, the cache `quint_driver draft
+    # MODEL --page-cache` holds to a spec with the jobs that refill it.
+    PAGE_CACHE = /\b(caches_page|cache_page|expire_page)\b/ #: Regexp
+
     # A def, with the lines of the checks in it that read stored state.
     Def = Data.define(
       :name, #: String
@@ -123,7 +127,8 @@ module QuintDriver
     end
 
     # The files ranked, each with its hits, as the `quint_driver targets`
-    # command prints them.
+    # command prints them, and the draft to run next when a hit caches a
+    # page.
     #
     # @rbs root: String
     # @rbs top: Integer
@@ -131,13 +136,39 @@ module QuintDriver
     def self.report(root, top: 10)
       raise ArgumentError, "quint: top takes 1 or more, not #{top}" if top < 1
 
-      by_file = scan(root).group_by(&:file).sort_by { |file, hits| [ -hits.map(&:kind).uniq.size, -hits.size, file ] }
+      found = scan(root)
+      by_file = found.group_by(&:file).sort_by { |file, hits| [ -hits.map(&:kind).uniq.size, -hits.size, file ] }
       return none(root) if by_file.empty?
 
-      by_file.first(top).map do |file, hits|
+      ranked = by_file.first(top).map do |file, hits|
         kinds = hits.map(&:kind).uniq
         [ "#{file}: #{kinds.join(', ')}", *hits.sort_by(&:line).map { "  #{_1.line}  #{_1.kind}  #{_1.code}" } ].join("\n")
       end.join("\n\n") + "\n#{"\n#{by_file.size - top} more #{by_file.size - top == 1 ? 'file' : 'files'} with fewer kinds; pass --top N to see them.\n" if by_file.size > top}"
+      draft = page_draft(found)
+      draft ? "#{ranked}\n#{draft}\n" : ranked
+    end
+
+    # The command that drafts a spec of a cached page, when a hit keeps a
+    # page as a file. The model is the one a controller that caches a page
+    # is named after, as products_controller.rb names Product, and MODEL
+    # when no controller does. A job or a mail alone names no page to hold.
+    #
+    # @rbs hits: Array[Hit]
+    # @rbs return: String?
+    def self.page_draft(hits)
+      files = hits.select { _1.kind == "cache" && _1.code.match?(PAGE_CACHE) }.map(&:file).sort
+      return if files.empty?
+
+      controller = files.find { _1.match?(%r{\Aapp/controllers/(.+/)?\w+_controller\.rb\z}) }
+      unless controller
+        return "next: bundle exec quint_driver draft MODEL --page-cache, with MODEL the model whose page these lines cache, " \
+               "writes a spec of the page and the jobs that refill it"
+      end
+
+      plural = File.basename(controller, "_controller.rb")
+      singular = plural.sub(/ies\z/, "y").sub(/(ss|us|x|z|ch|sh)es\z/, '\1').sub(/(?<!s)s\z/, "")
+      "next: bundle exec quint_driver draft #{singular.split('_').map(&:capitalize).join} --page-cache " \
+        "writes a spec of the cached page and the jobs that refill it"
     end
 
     # The lines of a file as written, the same lines with every comment,
@@ -265,6 +296,6 @@ module QuintDriver
         That says no line matched, not that a hunt cannot pay here. List the entry points (controllers, jobs, rake tasks), ask which of them write the same rows, and read where one of them calls a service that can fail.
       TEXT
     end
-    private_class_method :read, :defs, :within, :stored?, :around, :checked, :dropped, :none
+    private_class_method :read, :defs, :within, :stored?, :around, :checked, :dropped, :none, :page_draft
   end
 end

@@ -323,6 +323,30 @@ class TargetsTest < Minitest::Test
     end
   end
 
+  # A line that keeps a page as a file ends the report with the command
+  # that drafts a spec of the page, named after the model of the controller
+  # that caches it. A job or a Rails.cache write alone names no page to hold.
+  def test_a_cached_page_ends_the_report_with_the_draft_that_holds_it
+    output, status = Open3.capture2e(RbConfig.ruby, COMMAND, "targets", "test/fixture/shop", chdir: ROOT)
+
+    assert status.success?, output
+    assert output.end_with?("\n\nnext: bundle exec quint_driver draft Product --page-cache " \
+                            "writes a spec of the cached page and the jobs that refill it\n"), output
+    { { "app/controllers/admin/line_items_controller.rb" => "caches_page :show\n" } => "draft LineItem --page-cache writes",
+      { "app/controllers/categories_controller.rb" => "caches_page :show\n" } => "draft Category --page-cache writes",
+      { "app/jobs/sweep_job.rb" => "expire_page(path)\n" } => "draft MODEL --page-cache, with MODEL the model whose page these lines cache,",
+      { "app/jobs/refresh_job.rb" => "RefreshJob.perform_later(post)\nRails.cache.delete(key)\n" } => nil }.each do |files, named|
+      Dir.mktmpdir do |app|
+        files.each { write(app, _1, _2) }
+        last = QuintDriver::Targets.report(app).lines.last
+
+        if named then assert_includes last, "next: bundle exec quint_driver #{named}"
+        else refute_match(/\Anext: /, last)
+        end
+      end
+    end
+  end
+
   def test_a_directory_named_like_a_ruby_file_is_skipped
     Dir.mktmpdir do |app|
       write(app, "app/a.rb/keep", "")

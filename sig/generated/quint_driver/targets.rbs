@@ -62,6 +62,10 @@ module QuintDriver
     # not its own, so a call counts only where it names the method's class.
     COMMON: Array[String]
 
+    # A cache hit that keeps a page as a file, the cache `quint_driver draft
+    # MODEL --page-cache` holds to a spec with the jobs that refill it.
+    PAGE_CACHE: Regexp
+
     # A def, with the lines of the checks in it that read stored state.
     class Def < Data
       attr_reader name(): String
@@ -101,12 +105,22 @@ module QuintDriver
     def self.path_call?: (String line, String code) -> bool
 
     # The files ranked, each with its hits, as the `quint_driver targets`
-    # command prints them.
+    # command prints them, and the draft to run next when a hit caches a
+    # page.
     #
     # @rbs root: String
     # @rbs top: Integer
     # @rbs return: String
     def self.report: (String root, ?top: Integer) -> String
+
+    # The command that drafts a spec of a cached page, when a hit keeps a
+    # page as a file. The model is the one a controller that caches a page
+    # is named after, as products_controller.rb names Product, and MODEL
+    # when no controller does. A job or a mail alone names no page to hold.
+    #
+    # @rbs hits: Array[Hit]
+    # @rbs return: String?
+    def self.page_draft: (Array[Hit] hits) -> String?
 
     # The lines of a file as written, the same lines with every comment,
     # string, heredoc and regexp body blanked, and the defs it holds.
