@@ -334,6 +334,9 @@ class TargetsTest < Minitest::Test
                             "writes a spec of the cached page and the jobs that refill it\n"), output
     { { "app/controllers/admin/line_items_controller.rb" => "caches_page :show\n" } => "draft LineItem --page-cache writes",
       { "app/controllers/categories_controller.rb" => "caches_page :show\n" } => "draft Category --page-cache writes",
+      { "app/controllers/about_controller.rb" => "caches_page :about\n",
+        "app/controllers/stories_controller.rb" => "caches_page :show\n",
+        "app/models/story.rb" => "class Story\nend\n" } => "draft Story --page-cache writes",
       { "app/jobs/sweep_job.rb" => "expire_page(path)\n" } => "draft MODEL --page-cache, with MODEL the model whose page these lines cache,",
       { "app/jobs/refresh_job.rb" => "RefreshJob.perform_later(post)\nRails.cache.delete(key)\n" } => nil }.each do |files, named|
       Dir.mktmpdir do |app|

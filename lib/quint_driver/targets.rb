@@ -144,7 +144,7 @@ module QuintDriver
         kinds = hits.map(&:kind).uniq
         [ "#{file}: #{kinds.join(', ')}", *hits.sort_by(&:line).map { "  #{_1.line}  #{_1.kind}  #{_1.code}" } ].join("\n")
       end.join("\n\n") + "\n#{"\n#{by_file.size - top} more #{by_file.size - top == 1 ? 'file' : 'files'} with fewer kinds; pass --top N to see them.\n" if by_file.size > top}"
-      draft = page_draft(found)
+      draft = page_draft(root, by_file.flat_map(&:last))
       draft ? "#{ranked}\n#{draft}\n" : ranked
     end
 
@@ -152,21 +152,26 @@ module QuintDriver
     # page as a file. The model is the one a controller that caches a page
     # is named after, as products_controller.rb names Product, and MODEL
     # when no controller does. A job or a mail alone names no page to hold.
+    # An app caches pages of controllers that name no model too, such as an
+    # about page, so a controller whose model has a file in app/models
+    # comes first, and among those the one the report ranks highest.
     #
-    # @rbs hits: Array[Hit]
+    # @rbs root: String
+    # @rbs hits: Array[Hit] -- in the report's order
     # @rbs return: String?
-    def self.page_draft(hits)
-      files = hits.select { _1.kind == "cache" && _1.code.match?(PAGE_CACHE) }.map(&:file).sort
+    def self.page_draft(root, hits)
+      files = hits.select { _1.kind == "cache" && _1.code.match?(PAGE_CACHE) }.map(&:file).uniq
       return if files.empty?
 
-      controller = files.find { _1.match?(%r{\Aapp/controllers/(.+/)?\w+_controller\.rb\z}) }
-      unless controller
+      models = files.grep(%r{\Aapp/controllers/(.+/)?\w+_controller\.rb\z}).map do |controller|
+        File.basename(controller, "_controller.rb").sub(/ies\z/, "y").sub(/(ss|us|x|z|ch|sh)es\z/, '\1').sub(/(?<!s)s\z/, "")
+      end
+      singular = models.find { File.file?(File.join(root, "app/models/#{_1}.rb")) } || models.first
+      unless singular
         return "next: bundle exec quint_driver draft MODEL --page-cache, with MODEL the model whose page these lines cache, " \
                "writes a spec of the page and the jobs that refill it"
       end
 
-      plural = File.basename(controller, "_controller.rb")
-      singular = plural.sub(/ies\z/, "y").sub(/(ss|us|x|z|ch|sh)es\z/, '\1').sub(/(?<!s)s\z/, "")
       "next: bundle exec quint_driver draft #{singular.split('_').map(&:capitalize).join} --page-cache " \
         "writes a spec of the cached page and the jobs that refill it"
     end

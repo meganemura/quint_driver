@@ -117,10 +117,14 @@ module QuintDriver
     # page as a file. The model is the one a controller that caches a page
     # is named after, as products_controller.rb names Product, and MODEL
     # when no controller does. A job or a mail alone names no page to hold.
+    # An app caches pages of controllers that name no model too, such as an
+    # about page, so a controller whose model has a file in app/models
+    # comes first, and among those the one the report ranks highest.
     #
-    # @rbs hits: Array[Hit]
+    # @rbs root: String
+    # @rbs hits: Array[Hit] -- in the report's order
     # @rbs return: String?
-    def self.page_draft: (Array[Hit] hits) -> String?
+    def self.page_draft: (String root, Array[Hit] hits) -> String?
 
     # The lines of a file as written, the same lines with every comment,
     # string, heredoc and regexp body blanked, and the defs it holds.
