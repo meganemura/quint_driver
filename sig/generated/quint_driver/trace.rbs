@@ -106,5 +106,23 @@ module QuintDriver
     # @rbs &variant: ? (String tag, Model::value inner) -> Model::value
     # @rbs return: decoded
     def self.decode: (json value) ?{ (String tag, Model::value inner) -> Model::value } -> decoded
+
+    # Writes +moves+, from init, as `quint run --mbt` writes a trace: each
+    # state names the action that reached it and the picks its move made, so
+    # Trace.steps and Trace.replay read the file as one of quint's.
+    #
+    # @rbs file: String
+    # @rbs moves: Array[Quint::move]
+    # @rbs return: void
+    def self.write: (String file, Array[Quint::move] moves) -> void
+
+    # A model's value as ITF that decode reads back as the same value. A
+    # record is a #map: the model holds a record and a map with string keys
+    # alike, and decode reads both as one Hash. A tuple is a list for the
+    # same reason.
+    #
+    # @rbs value: Model::value
+    # @rbs return: json
+    def self.encode: (Model::value value) -> json
   end
 end

@@ -405,6 +405,8 @@ Quint のトレースにはいらない手順が混ざるので、`QuintDriver.s
 探す場所、候補の確かめ方、やめどきは、[スキル](skills/quint_driver/SKILL.md#hunt-for-bugs)にあります。
 読み込みと書き込みの間に別のリクエストが入って更新が消えるバグは、`QuintDriver::Hold` でリクエストを途中で止めて探します。
 書き方はスキルの [A request another one comes between](skills/quint_driver/SKILL.md#a-request-another-one-comes-between) にあります。
+Quint のトレースは見本です。
+あるステップ数までのすべての道筋を確かめるなら、[N ステップまでのすべての道筋を確かめる](#n-ステップまでのすべての道筋を確かめる)を見てください。
 
 ## アプリなしで試す
 
@@ -867,6 +869,33 @@ Hegel の失敗の報告は、引いた値を nondet の選択値の名前で示
 Hegel の実行には Quint のシード値がありません。
 Hegel のレポートは、`reproduce_failure: "AXicXYmhDQAADMJWu/3/70BgQJCmvdEWPwRiKlCBBwzbAGE="` のような値で終わります。
 それを `Hegel.test` の `reproduce_failure:` に渡すと、その失敗したケースだけを同じメッセージでもう一度動かします。
+
+### N ステップまでのすべての道筋を確かめる
+
+`violate:` で何も見つからなくても、Quint のトレースが期待を守ったことしか言えません。
+`Quint.verify` は、`init` から `max_steps` ステップまでのすべての道筋を確かめます。
+期待を破る道筋があれば、そのうち最も短いものを 1 度だけ、トレースのファイルとして渡します。
+
+```ruby
+result = QuintDriver::Quint.verify("loans.qnt", invariant: "one_book_each", max_steps: 5) do |trace|
+  QuintDriver::Trace.replay(trace, LoansDriver.new, spec:, invariants: %w[one_book_each])
+end
+```
+
+再生すると、どちらが誤っているかがわかります。
+`QuintDriver::Violated` なら、コードが期待を破っています。
+`QuintDriver::Mismatch` なら、仕様がコードの動きを書けていません。
+失敗は、道筋を `trace: counterexample.itf.json of Quint.verify("loans.qnt", invariant: "one_book_each", max_steps: 5, step: "step", backend: "apalache")` と示します。
+`result` は `QuintDriver::Quint::Verification` で、その `violated` は期待を破る道筋があったかどうかです。
+既定の `backend: "apalache"` は `quint verify` を動かします。
+これは Apalache を動かすので、`PATH` に Java が要ります。
+`backend: "ruby"` には Java が要りません。
+Ruby のモデルがすべての状態を幅優先でたどり、その数を `states` に数えます。
+この呼び出しなら `states=50` です。
+Apalache の道筋には状態だけがあって action がないので、ある状態から次の状態へ進む手をモデルが探します。
+モデルが評価しない演算子は、そこで `QuintDriver::Unsupported` を投げます。
+`backend: "ruby"` では、どこで出会っても投げます。
+述語でない `invariant:`、引数のない action でない `step:`、ほかの backend は、確かめる前に `ArgumentError` を投げます。
 
 ## Ruby のモデルを確かめる
 

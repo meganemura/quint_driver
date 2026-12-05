@@ -748,7 +748,115 @@ class QuintTest < Minitest::Test
     end
   end
 
+  # loans keeps one_book_each, so the search reaches every state: 13 maps
+  # lend each member one book at most, Done and Refused("not_on_loan")
+  # follow each of them, and Refused("on_loan") and Refused("limit_reached")
+  # each of the 12 that lend a book, 50 in all within three steps. One step
+  # from init reaches 6 loans and the refused give_back.
+  def test_the_ruby_backend_counts_the_states_within_max_steps_and_finds_no_path_that_breaks_a_kept_expectation
+    verifications = [ 1, 3, 6 ].map do |max_steps|
+      QuintDriver::Quint.verify(LoansDriver::SPEC, invariant: "one_book_each", max_steps:, backend: "ruby") { flunk "loans keeps one_book_each" }
+    end
+
+    assert_equal [ [ 1, false, 8 ], [ 3, false, 50 ], [ 6, false, 50 ] ], verifications.map { [ _1.max_steps, _1.violated, _1.states ] }
+    assert_equal({ invariant: "one_book_each", backend: "ruby" }, verifications.first.to_h.slice(:invariant, :backend))
+  end
+
+  # Every book on loan breaks one_on_the_shelf, and no path shorter than
+  # three borrows lends them all.
+  def test_the_ruby_backend_yields_a_shortest_path_that_breaks_an_expectation_for_a_replay
+    unlimited = QuintDriver::Spec.new(UNLIMITED)
+    replays = []
+    verification = QuintDriver::Quint.verify(UNLIMITED, invariant: "one_on_the_shelf", max_steps: 5, backend: "ruby") do |path|
+      # The model and the system the spec models each follow the path.
+      errors = [ unlimited.model, LoansDriver.new(BrokenLoans) ].map do |driver|
+        assert_raises(QuintDriver::Violated) { QuintDriver::Trace.replay(path, driver, spec: unlimited, invariants: %w[one_on_the_shelf]) }
+      end
+      replays << errors
+    end
+
+    assert_equal 1, replays.size
+    replays.first.each do |error|
+      assert_equal %w[init borrow borrow borrow], error.steps.map(&:first)
+      assert_match(/\AQuint\.verify\(".*unlimited\.qnt", invariant: "one_on_the_shelf", max_steps: 5, step: "step", backend: "ruby"\)\z/, error.written_by)
+      assert_match(/^trace: counterexample\.itf\.json of Quint\.verify\(/, error.message)
+    end
+    assert verification.violated
+    assert_operator verification.states, :>=, 4, "the search reached at least the states of the path"
+  end
+
+  # Apalache writes a folder into the directory it starts in, and the
+  # caller's directory keeps none of it.
+  def test_apalache_finds_no_path_that_breaks_a_kept_expectation_and_leaves_the_directory_as_it_was
+    apalache!
+    before = Dir.children(Dir.pwd)
+    verification = QuintDriver::Quint.verify(LoansDriver::SPEC, invariant: "one_book_each", max_steps: 3) { flunk "loans keeps one_book_each" }
+
+    assert_equal QuintDriver::Quint::Verification.new(invariant: "one_book_each", max_steps: 3, backend: "apalache", violated: false, states: nil), verification
+    assert_equal before, Dir.children(Dir.pwd)
+  end
+
+  # unlimited.qnt models BrokenLoans, which lends a member a second book,
+  # so BrokenLoans follows Apalache's counterexample and breaks the
+  # expectation, and Loans, which keeps the limit, departs from it.
+  def test_a_counterexample_of_apalache_replays_on_the_system_and_says_whether_the_code_or_the_spec_is_wrong
+    apalache!
+    unlimited = QuintDriver::Spec.new(UNLIMITED)
+    yielded = []
+    verification = QuintDriver::Quint.verify(UNLIMITED, invariant: "one_book_each", max_steps: 4) do |path|
+      replay = ->(system) { QuintDriver::Trace.replay(path, LoansDriver.new(system), spec: unlimited, invariants: %w[one_book_each]) }
+      yielded << [ assert_raises(QuintDriver::Violated) { replay.(BrokenLoans) }, assert_raises(QuintDriver::Mismatch) { replay.(Loans) } ]
+    end
+
+    assert_equal 1, yielded.size
+    violated, mismatch = yielded.first
+    assert_equal %w[init borrow borrow], violated.steps.map(&:first)
+    assert_match(/\Aquint: after step 2 `borrow` .*, the driver differs from the trace$/, mismatch.message)
+    assert_match(/\AQuint\.verify\(".*unlimited\.qnt", invariant: "one_book_each", max_steps: 4, step: "step", backend: "apalache"\)\z/, violated.written_by)
+    assert verification.violated
+  end
+
+  # Both search every path, so they agree on whether one breaks the
+  # expectation, and on how many steps the shortest takes.
+  def test_both_backends_agree_on_a_violation_and_the_length_of_the_shortest_path
+    apalache!
+    [ [ "one_book_each", 1, nil ], [ "one_on_the_shelf", 4, 3 ] ].each do |invariant, max_steps, steps|
+      found = %w[apalache ruby].to_h do |backend|
+        lengths = []
+        verification = QuintDriver::Quint.verify(UNLIMITED, invariant:, max_steps:, backend:) { lengths << QuintDriver::Trace.steps(_1).size - 1 }
+        [ backend, [ verification.violated, lengths ] ]
+      end
+
+      assert_equal({ "apalache" => [ !steps.nil?, [ steps ].compact ], "ruby" => [ !steps.nil?, [ steps ].compact ] }, found, invariant)
+    end
+  end
+
+  def test_a_check_of_every_path_with_a_wrong_name_or_backend_raises_before_it_runs
+    predicates = "such as nothing_on_loan, one_book_each, two_on_loan"
+    { { invariant: "borrow" } => "invariant names borrow, an action with parameters of loans; " \
+                                 "invariant takes a predicate, a boolean val or def without parameters, #{predicates}",
+      { invariant: "one_book_eahc" } => "invariant names one_book_eahc, which loans neither declares nor imports; " \
+                                        "invariant takes a predicate, a boolean val or def without parameters, #{predicates}",
+      { step: "borrow" } => "step names borrow, an action with parameters of loans; step takes an action without parameters, such as step",
+      { backend: "tlc" } => "verify takes backend: \"apalache\" or \"ruby\", not \"tlc\"" }.each do |names, message|
+      %w[apalache ruby].each do |backend|
+        arguments = { invariant: "one_book_each", max_steps: 3, backend: }.merge(names)
+        ran = quint_subcommands do
+          error = assert_raises(ArgumentError) { QuintDriver::Quint.verify(LoansDriver::SPEC, **arguments) { flunk } }
+          assert_equal "quint: #{message}", error.message, arguments.inspect
+        end
+        refute_includes ran, "verify", arguments.inspect
+      end
+    end
+  end
+
   private
+    # quint verify runs Apalache, a Java program.
+    def apalache!
+      java = ENV.fetch("PATH", "").split(File::PATH_SEPARATOR).any? { File.executable?(File.join(_1, "java")) }
+      skip "quint verify runs Apalache, which needs java on the PATH" unless java
+    end
+
     # Each step of every trace, from specs that cover each kind of value.
     def simulated_states
       [ [ LoansDriver::SPEC, nil, 200, 30, "7" ], [ OPERATORS, nil, 100, 20, "3" ],

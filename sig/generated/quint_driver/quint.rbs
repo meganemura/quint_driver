@@ -125,6 +125,92 @@ module QuintDriver
     # @rbs return: Simulation
     def self.simulate: (String path, traces: Integer, max_steps: Integer, seed: String | Integer, ?main: String?, ?step: String, ?backend: String, ?reach: String?, ?violate: String?) { (String trace) -> void } -> Simulation
 
+    # A move of the model from init, as Model#moves gives one: the
+    # action, its picks, and the state it reached.
+    type move = [ String, Hash[String, Model::value], Hash[String, Model::value] ]
+
+    # What a check of every path found: +violated+ says whether a path of up
+    # to +max_steps+ steps from init broke +invariant+, and +states+ counts
+    # the distinct states the ruby backend reached, nil under apalache,
+    # which reports none.
+    class Verification < Data
+      attr_reader invariant(): String
+
+      attr_reader max_steps(): Integer
+
+      attr_reader backend(): String
+
+      attr_reader violated(): bool
+
+      attr_reader states(): Integer?
+
+      def self.new: (String invariant, Integer max_steps, String backend, bool violated, Integer? states) -> instance
+                  | (invariant: String, max_steps: Integer, backend: String, violated: bool, states: Integer?) -> instance
+
+      def self.members: () -> [ :invariant, :max_steps, :backend, :violated, :states ]
+
+      def members: () -> [ :invariant, :max_steps, :backend, :violated, :states ]
+    end
+
+    # Checks every path of the +step+ action, up to +max_steps+ steps from
+    # init, for a state where +invariant+, a predicate, is false, and
+    # returns a Verification. When a path breaks it, writes the shortest
+    # one as `quint run --mbt` writes a trace, with the action and picks of
+    # each step, and yields its file once, so Trace.replay runs it on the
+    # system. A Violated then says the code breaks the expectation, and a
+    # Mismatch says the spec does not say what the code does.
+    #
+    # +backend+ "apalache" runs `quint verify`, which runs Apalache on Java.
+    # Apalache writes the states of a path and not the moves, so the model
+    # finds the move that takes each state to the next. "ruby" walks the
+    # model's states breadth first, with no Java, and counts them.
+    #
+    # @rbs path: String
+    # @rbs invariant: String
+    # @rbs max_steps: Integer
+    # @rbs main: String?
+    # @rbs step: String
+    # @rbs backend: String
+    # @rbs &: (String trace) -> void
+    # @rbs return: Verification
+    def self.verify: (String path, invariant: String, max_steps: Integer, ?main: String?, ?step: String, ?backend: String) { (String trace) -> void } -> Verification
+
+    # Every state the model reaches from init in up to +max_steps+ moves,
+    # breadth first and each state once, until one breaks +invariant+. The
+    # moves to the first that does are a shortest path that breaks it, nil
+    # when none does, and the count is of the states reached.
+    #
+    # @rbs model: Model
+    # @rbs rules: Array[Spec::Rule]
+    # @rbs invariant: String
+    # @rbs max_steps: Integer
+    # @rbs return: [Array[move]?, Integer]
+    def self.search: (Model model, Array[Spec::Rule] rules, String invariant, Integer max_steps) -> [ Array[move]?, Integer ]
+
+    # Runs `quint verify` and returns the states of Apalache's counterexample
+    # as plain values, or nil when it found none. Apalache writes a folder of
+    # its own, _apalache-out, into the directory it starts in, so quint
+    # starts in +dir+, and the folder goes with it.
+    #
+    # @rbs path: String
+    # @rbs dir: String
+    # @rbs invariant: String
+    # @rbs max_steps: Integer
+    # @rbs main: String?
+    # @rbs step: String
+    # @rbs return: Array[Hash[String, plain]]?
+    def self.apalache: (String path, String dir, invariant: String, max_steps: Integer, main: String?, step: String) -> Array[Hash[String, plain]]?
+
+    # The moves of the model through +states+, plain values that start at
+    # init. Several moves can reach one state, and the first in the model's
+    # fixed order is as true an account of the step as any.
+    #
+    # @rbs model: Model
+    # @rbs rules: Array[Spec::Rule]
+    # @rbs states: Array[Hash[String, plain]]
+    # @rbs return: Array[move]
+    def self.walk: (Model model, Array[Spec::Rule] rules, Array[Hash[String, plain]] states) -> Array[move]
+
     # Raises ArgumentError when +step+ names no action without parameters, or
     # +reach+ or +violate+ no predicate. quint finds that out only while it
     # runs, and its two evaluators each say "Expected boolean" in words of
@@ -199,16 +285,16 @@ module QuintDriver
 
     # The trace files go with their directory, so a replay's failure names
     # its trace by +seed+ and +written_by+, the call that writes it again,
-    # instead of by its path.
+    # instead of by its path. A check of every path takes no seed.
     #
     # @rbs traces: Array[String]
-    # @rbs seed: String | Integer
+    # @rbs seed: (String | Integer)?
     # @rbs written_by: String
     # @rbs &: (String trace) -> void
     # @rbs return: Array[String]
-    def self.yield_traces: (Array[String] traces, seed: String | Integer, written_by: String) { (String trace) -> void } -> Array[String]
+    def self.yield_traces: (Array[String] traces, seed: (String | Integer)?, written_by: String) { (String trace) -> void } -> Array[String]
 
-    self.@written: Hash[String, { seed: String | Integer, written_by: String }]
+    self.@written: Hash[String, { seed: (String | Integer)?, written_by: String }]
 
     # Names +trace+ on a +failure+ that names none and, while a simulate or
     # test block is yielding it, the seed and the call that write it again.
@@ -267,7 +353,8 @@ module QuintDriver
 
     # QUINT is a shell command, such as `npx --yes ...`, so the line runs
     # through a shell, and each word after it is quoted: an app's folder can
-    # have a space in its name. +stdout+ is a file quint's output goes into.
+    # have a space in its name. +stdout+ is a file quint's output goes into,
+    # and +chdir+ the directory quint starts in.
     #
     # The words are strings and numbers, such as --max-steps 20. Shellwords
     # turns each into a string itself, which its RBS does not allow for, so
@@ -275,8 +362,9 @@ module QuintDriver
     #
     # @rbs *words: String | Integer
     # @rbs stdout: String?
+    # @rbs chdir: String
     # @rbs return: [String, Process::Status]
-    def self.capture: (*String | Integer words, ?stdout: String?) -> [ String, Process::Status ]
+    def self.capture: (*String | Integer words, ?stdout: String?, ?chdir: String) -> [ String, Process::Status ]
 
     # A failure of quint's, raised from the caller's line: the spec is the
     # caller's, so its frame leads, as a refused argument's does.

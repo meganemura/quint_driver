@@ -351,7 +351,7 @@ state:
   row: {"p1" => "", "p2" => "", "p3" => ""}
 ```
 
-Here the parcel is collected and the compartment is free, but the locker controller still holds its code: the release page rescued the controller's time-out inside its transaction. A `Violated` is a bug suspect, and a `Mismatch` in a hunt is most often an error in the spec or the driver. To pin a failure as one example, paste the text under its `steps:` into `QuintDriver.replay_steps(spec, driver, <<~STEPS, invariants: [...])`, which runs those steps again with no quint run and no Hegel. Quint's trace holds steps the failure does not need, so `QuintDriver.shrink_steps` takes them out first while the same expectation still breaks. The [skill](skills/quint_driver/SKILL.md#hunt-for-bugs) has the full loop: where to look, how to confirm a suspect, and when to stop. To find an update lost between a read and a write, hold a request part way with `QuintDriver::Hold`, as the skill's [A request another one comes between](skills/quint_driver/SKILL.md#a-request-another-one-comes-between) shows.
+Here the parcel is collected and the compartment is free, but the locker controller still holds its code: the release page rescued the controller's time-out inside its transaction. A `Violated` is a bug suspect, and a `Mismatch` in a hunt is most often an error in the spec or the driver. To pin a failure as one example, paste the text under its `steps:` into `QuintDriver.replay_steps(spec, driver, <<~STEPS, invariants: [...])`, which runs those steps again with no quint run and no Hegel. Quint's trace holds steps the failure does not need, so `QuintDriver.shrink_steps` takes them out first while the same expectation still breaks. The [skill](skills/quint_driver/SKILL.md#hunt-for-bugs) has the full loop: where to look, how to confirm a suspect, and when to stop. To find an update lost between a read and a write, hold a request part way with `QuintDriver::Hold`, as the skill's [A request another one comes between](skills/quint_driver/SKILL.md#a-request-another-one-comes-between) shows. Quint's traces are samples; to check every path up to a number of steps, see [Check every path up to N steps](#check-every-path-up-to-n-steps).
 
 ## Try it without an app
 
@@ -641,6 +641,18 @@ The driver gets `step("Init", {})`, then `step("Borrow", { "m" => "m1", "b" => "
 Each test case starts a new system through the driver's `init` when the machine starts, before Hegel's first step, so a driver that fails at `init` fails with no step in Hegel's report. A sequence of moves that the system already agreed on is not run again, because shrinking asks for the same sequence many times. This assumes that the system answers the same sequence the same way each time. A disagreement always runs on the system again.
 
 A Hegel run has no Quint seed. Hegel's own report ends with a blob, such as `reproduce_failure: "AXicXYmhDQAADMJWu/3/70BgQJCmvdEWPwRiKlCBBwzbAGE="`; pass it to `Hegel.test` as `reproduce_failure:` to run that one failing case again, with the same message.
+
+### Check every path up to N steps
+
+A `violate:` run that finds nothing says only that Quint's traces kept the expectation. `Quint.verify` checks every path of up to `max_steps` steps from `init`. When one breaks the expectation, it yields the shortest such path once, as a trace file:
+
+```ruby
+result = QuintDriver::Quint.verify("loans.qnt", invariant: "one_book_each", max_steps: 5) do |trace|
+  QuintDriver::Trace.replay(trace, LoansDriver.new, spec:, invariants: %w[one_book_each])
+end
+```
+
+The replay tells which side is wrong. A `QuintDriver::Violated` says the code breaks the expectation, and a `QuintDriver::Mismatch` says the spec does not describe the code. A failure names the path as `trace: counterexample.itf.json of Quint.verify("loans.qnt", invariant: "one_book_each", max_steps: 5, step: "step", backend: "apalache")`. `result` is a `QuintDriver::Quint::Verification`, whose `violated` says whether a path broke the expectation. The default `backend: "apalache"` runs `quint verify`, which runs Apalache and needs Java on the `PATH`. `backend: "ruby"` needs no Java. The Ruby model visits every state breadth first and counts the states in `states`, such as `states=50` for this call. Apalache writes the states of its path and not the actions, so the model finds the move that takes each state to the next. An operator the model does not evaluate raises `QuintDriver::Unsupported` there, and anywhere under `backend: "ruby"`. An `invariant:` that is no predicate, a `step:` that is no action without parameters, and another backend raise `ArgumentError` before the check runs.
 
 ## Check the Ruby model
 

@@ -250,6 +250,164 @@ module QuintDriver
       end
     end
 
+    # @rbs!
+    #   # A move of the model from init, as Model#moves gives one: the
+    #   # action, its picks, and the state it reached.
+    #   type move = [String, Hash[String, Model::value], Hash[String, Model::value]]
+
+    # What a check of every path found: +violated+ says whether a path of up
+    # to +max_steps+ steps from init broke +invariant+, and +states+ counts
+    # the distinct states the ruby backend reached, nil under apalache,
+    # which reports none.
+    Verification = Data.define(
+      :invariant, #: String
+      :max_steps, #: Integer
+      :backend, #: String
+      :violated, #: bool
+      :states #: Integer?
+    )
+
+    # Checks every path of the +step+ action, up to +max_steps+ steps from
+    # init, for a state where +invariant+, a predicate, is false, and
+    # returns a Verification. When a path breaks it, writes the shortest
+    # one as `quint run --mbt` writes a trace, with the action and picks of
+    # each step, and yields its file once, so Trace.replay runs it on the
+    # system. A Violated then says the code breaks the expectation, and a
+    # Mismatch says the spec does not say what the code does.
+    #
+    # +backend+ "apalache" runs `quint verify`, which runs Apalache on Java.
+    # Apalache writes the states of a path and not the moves, so the model
+    # finds the move that takes each state to the next. "ruby" walks the
+    # model's states breadth first, with no Java, and counts them.
+    #
+    # @rbs path: String
+    # @rbs invariant: String
+    # @rbs max_steps: Integer
+    # @rbs main: String?
+    # @rbs step: String
+    # @rbs backend: String
+    # @rbs &: (String trace) -> void
+    # @rbs return: Verification
+    def self.verify(path, invariant:, max_steps:, main: nil, step: "step", backend: "apalache")
+      Agreement.refuse "quint: verify takes backend: \"apalache\" or \"ruby\", not #{backend.inspect}" unless %w[apalache ruby].include?(backend)
+
+      runnable!(path, main:, step:, reach: nil, violate: nil)
+      spec = Spec.new(path, main: main || File.basename(path, ".qnt"))
+      spec.predicates!([ invariant ], "invariant")
+      rules = spec.rules(step)
+      model = spec.model(step)
+      Dir.mktmpdir("quint") do |dir|
+        moves, states = if backend == "ruby"
+                          search(model, rules, invariant, max_steps)
+                        else
+                          [ apalache(path, dir, invariant:, max_steps:, main:, step:)&.then { walk(model, rules, _1) }, nil ]
+                        end
+        if moves
+          trace = File.join(dir, "counterexample.itf.json")
+          Trace.send(:write, trace, moves)
+          yield_traces([ trace ], seed: nil, written_by: call("verify", path, invariant:, max_steps:, main:, step:, backend:)) { yield _1 }
+        end
+        Verification.new(invariant:, max_steps:, backend:, violated: !moves.nil?, states:)
+      end
+    end
+
+    # Every state the model reaches from init in up to +max_steps+ moves,
+    # breadth first and each state once, until one breaks +invariant+. The
+    # moves to the first that does are a shortest path that breaks it, nil
+    # when none does, and the count is of the states reached.
+    #
+    # @rbs model: Model
+    # @rbs rules: Array[Spec::Rule]
+    # @rbs invariant: String
+    # @rbs max_steps: Integer
+    # @rbs return: [Array[move]?, Integer]
+    def self.search(model, rules, invariant, max_steps)
+      start = model.step("init", {})
+      # Each state, by the state, action, and picks of the move that first
+      # reached it.
+      reached = { start => nil } #: Hash[Hash[String, Model::value], [Hash[String, Model::value], String, Hash[String, Model::value]]?]
+      broken = lambda do |state|
+        model.enter(state)
+        !model.value(invariant)
+      end #: ^(Hash[String, Model::value]) -> bool
+      found = start if broken.(start)
+      level = [ start ]
+      max_steps.times do
+        break if found || level.empty?
+
+        level = level.flat_map do |state|
+          model.enter(state)
+          rules.flat_map { model.moves(_1) }.filter_map do |action, picks, after|
+            next if reached.key?(after)
+
+            reached[after] = [ state, action, picks ]
+            after
+          end
+        end
+        found = level.find(&broken)
+      end
+      return [ nil, reached.size ] unless found
+
+      moves = [] #: Array[move]
+      while (from = reached[found])
+        before, action, picks = from
+        moves.unshift([ action, picks, found ])
+        found = before
+      end
+      no_picks = {} #: Hash[String, Model::value]
+      [ [ [ "init", no_picks, start ], *moves ], reached.size ]
+    end
+
+    # Runs `quint verify` and returns the states of Apalache's counterexample
+    # as plain values, or nil when it found none. Apalache writes a folder of
+    # its own, _apalache-out, into the directory it starts in, so quint
+    # starts in +dir+, and the folder goes with it.
+    #
+    # @rbs path: String
+    # @rbs dir: String
+    # @rbs invariant: String
+    # @rbs max_steps: Integer
+    # @rbs main: String?
+    # @rbs step: String
+    # @rbs return: Array[Hash[String, plain]]?
+    def self.apalache(path, dir, invariant:, max_steps:, main:, step:)
+      out = File.join(dir, "apalache.itf.json")
+      arguments = [ "verify", File.expand_path(path), "--invariant", invariant, "--max-steps", max_steps, "--step", step, "--out-itf", out ]
+      arguments += [ "--main", main ] if main
+      output, status = capture(*arguments, chdir: dir)
+      return if status.success?
+      failed "quint verify failed:\n#{output}" unless output.match?(/^error: found a counterexample$/)
+
+      # An ITF state is a record, by the name of each variable.
+      JSON.parse(File.read(out)).fetch("states").map { Trace.decode(_1) } #: Array[Hash[String, plain]]
+    end
+
+    # The moves of the model through +states+, plain values that start at
+    # init. Several moves can reach one state, and the first in the model's
+    # fixed order is as true an account of the step as any.
+    #
+    # @rbs model: Model
+    # @rbs rules: Array[Spec::Rule]
+    # @rbs states: Array[Hash[String, plain]]
+    # @rbs return: Array[move]
+    def self.walk(model, rules, states)
+      no_picks = {} #: Hash[String, Model::value]
+      states.each_with_index.map do |state, index|
+        move = if index.zero?
+                 [ "init", no_picks, model.step("init", {}) ] #: move
+               else
+                 rules.lazy.flat_map { model.moves(_1) }.find { Model.plain(_1[2]) == state }
+               end
+        unless move && Model.plain(move[2]) == state
+          raise Unsupported, "quint: the model does not reach state #{index} of Apalache's counterexample, " \
+                             "#{Agreement.show(state)}; the model and Apalache read the spec differently"
+        end
+
+        model.enter(move[2])
+        move
+      end
+    end
+
     # Raises ArgumentError when +step+ names no action without parameters, or
     # +reach+ or +violate+ no predicate. quint finds that out only while it
     # runs, and its two evaluators each say "Expected boolean" in words of
@@ -379,10 +537,10 @@ module QuintDriver
 
     # The trace files go with their directory, so a replay's failure names
     # its trace by +seed+ and +written_by+, the call that writes it again,
-    # instead of by its path.
+    # instead of by its path. A check of every path takes no seed.
     #
     # @rbs traces: Array[String]
-    # @rbs seed: String | Integer
+    # @rbs seed: (String | Integer)?
     # @rbs written_by: String
     # @rbs &: (String trace) -> void
     # @rbs return: Array[String]
@@ -398,7 +556,7 @@ module QuintDriver
         @written.delete(trace)
       end
     end
-    # @rbs self.@written: Hash[String, { seed: String | Integer, written_by: String }]
+    # @rbs self.@written: Hash[String, { seed: (String | Integer)?, written_by: String }]
     @written = {}
 
     # Names +trace+ on a +failure+ that names none and, while a simulate or
@@ -523,7 +681,8 @@ module QuintDriver
 
     # QUINT is a shell command, such as `npx --yes ...`, so the line runs
     # through a shell, and each word after it is quoted: an app's folder can
-    # have a space in its name. +stdout+ is a file quint's output goes into.
+    # have a space in its name. +stdout+ is a file quint's output goes into,
+    # and +chdir+ the directory quint starts in.
     #
     # The words are strings and numbers, such as --max-steps 20. Shellwords
     # turns each into a string itself, which its RBS does not allow for, so
@@ -531,10 +690,11 @@ module QuintDriver
     #
     # @rbs *words: String | Integer
     # @rbs stdout: String?
+    # @rbs chdir: String
     # @rbs return: [String, Process::Status]
-    def self.capture(*words, stdout: nil)
+    def self.capture(*words, stdout: nil, chdir: Dir.pwd)
       line = "#{command} #{Shellwords.join(words.map(&:to_s))}#{" > #{Shellwords.escape(stdout)}" if stdout}"
-      output, status = Open3.capture2e(line)
+      output, status = Open3.capture2e(line, chdir:)
       # Only npm prefixes its lines with "npm error", so these mean npx did
       # not get as far as running quint.
       fetch = output[/^npm (?:error|ERR!) code .*/] if !status.success? && !ENV.key?("QUINT")
@@ -552,7 +712,7 @@ module QuintDriver
     # @rbs return: bot
     def self.failed(message) = Agreement.refuse(message, QuintFailed)
 
-    private_class_method :call, :capture, :compile_now, :evaluator_input, :failed, :imported_names, :kind_of, :misnamed, :name_trace, :renamed, :runnable!,
-                         :sources, :without_init, :write_traces, :yield_traces
+    private_class_method :apalache, :call, :capture, :compile_now, :evaluator_input, :failed, :imported_names, :kind_of, :misnamed, :name_trace, :renamed,
+                         :runnable!, :search, :sources, :walk, :without_init, :write_traces, :yield_traces
   end
 end

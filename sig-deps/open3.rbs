@@ -1,0 +1,7 @@
+# Open3 hands its options to Process.spawn, so a command can start in
+# another directory, and RBS lists only the options Open3 reads itself.
+# The gem does not ship this file.
+module Open3
+  def self?.capture2e: (*String, chdir: String) -> [String, Process::Status]
+                     | ...
+end

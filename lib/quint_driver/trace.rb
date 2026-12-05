@@ -203,7 +203,9 @@ module QuintDriver
           digits.to_i
         elsif value.key?("tag") && value.key?("value")
           tag = value["tag"] #: String
-          inner = decode(value["value"], &variant)
+          # quint writes what a case without a value carries as the empty
+          # tuple, and Apalache as the record { tag: "UNIT" }.
+          inner = value["value"] == { "tag" => "UNIT" } ? Model::UNIT : decode(value["value"], &variant)
           if variant
             held = inner #: Model::value
             return variant.(tag, held)
@@ -221,5 +223,46 @@ module QuintDriver
         value #: nil | bool | Integer | String
       end
     end
+
+    # Writes +moves+, from init, as `quint run --mbt` writes a trace: each
+    # state names the action that reached it and the picks its move made, so
+    # Trace.steps and Trace.replay read the file as one of quint's.
+    #
+    # @rbs file: String
+    # @rbs moves: Array[Quint::move]
+    # @rbs return: void
+    def self.write(file, moves)
+      states = moves.map do |action, picks, state|
+        state.transform_values { encode(_1) }.merge(
+          "mbt::actionTaken" => action,
+          "mbt::nondetPicks" => picks.transform_values { { "tag" => "Some", "value" => encode(_1) } }
+        )
+      end
+      File.write(file, JSON.generate({ "vars" => states.first&.keys, "states" => states }))
+    end
+    private_class_method :write
+
+    # A model's value as ITF that decode reads back as the same value. A
+    # record is a #map: the model holds a record and a map with string keys
+    # alike, and decode reads both as one Hash. A tuple is a list for the
+    # same reason.
+    #
+    # @rbs value: Model::value
+    # @rbs return: json
+    def self.encode(value)
+      case value
+      when Model::Variant then { "tag" => value.tag, "value" => encode(value.value) }
+      when Set then { "#set" => value.map { encode(_1) } }
+      when Hash then { "#map" => value.map { |k, v| [ encode(k), encode(v) ] } }
+      when Array then value.map { encode(_1) }
+      # ITF holds an integer past what a JSON number keeps exactly as text.
+      when Integer then value.abs < 2**53 ? value : { "#bigint" => value.to_s }
+      else
+        # Quint keeps no operator in a variable or a pick, so a Closure
+        # never gets here.
+        value #: bool | String
+      end
+    end
+    private_class_method :encode
   end
 end
