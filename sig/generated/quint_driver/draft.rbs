@@ -295,26 +295,6 @@ module QuintDriver
     # @rbs return: Page
     def self.page: (String name, String root) -> Page
 
-    # The +hits+ that +action+ of the controller class +klass+ reaches:
-    # those in its own body, and those in a method of the app that its body
-    # calls by name, one call down, such as a refill a parent controller
-    # defines.
-    #
-    # @rbs klass: untyped
-    # @rbs action: String
-    # @rbs root: String
-    # @rbs hits: Array[Targets::Hit]
-    # @rbs return: Array[Targets::Hit]
-    def self.reached: (untyped klass, String action, String root, Array[Targets::Hit] hits) -> Array[Targets::Hit]
-
-    # The Ruby string that builds +path+ for `record`: the record's param
-    # for each param of +names+, and TODO for any other.
-    #
-    # @rbs path: String
-    # @rbs names: Array[String]
-    # @rbs return: String
-    def self.path_code: (String path, Array[String] names) -> String
-
     # The variables of the spec for +model+'s columns, its timestamps left
     # out, each with a value for each of +records+, by name and number. A
     # column maps to a small domain: the values an enum or inclusion allows;
@@ -350,13 +330,6 @@ module QuintDriver
     # @rbs return: Hash[String, String]
     def self.page_files: (Page page, helper: String, read: ^(String) -> Model) -> Hash[String, String]
 
-    # The name of +model+'s files, as Parcel or IntakeRow gives parcel or
-    # intake_row.
-    #
-    # @rbs model: Model
-    # @rbs return: String
-    def self.file_name: (Model model) -> String
-
     # Writes +files+ under +root+, none over a file that exists, and returns
     # their paths.
     #
@@ -371,13 +344,40 @@ module QuintDriver
     # @rbs return: String
     def self.command: (String path) -> String
 
+    # The +hits+ that +action+ of the controller class +klass+ reaches:
+    # those in its own body, and those in a method of the app that its body
+    # calls by name, one call down, such as a refill a parent controller
+    # defines.
+    #
+    # @rbs klass: untyped
+    # @rbs action: String
+    # @rbs root: String
+    # @rbs hits: Array[Targets::Hit]
+    # @rbs return: Array[Targets::Hit]
+    private def self.reached: (untyped klass, String action, String root, Array[Targets::Hit] hits) -> Array[Targets::Hit]
+
+    # The Ruby string that builds +path+ for `record`: the record's param
+    # for each param of +names+, and TODO for any other.
+    #
+    # @rbs path: String
+    # @rbs names: Array[String]
+    # @rbs return: String
+    private def self.path_code: (String path, Array[String] names) -> String
+
+    # The name of +model+'s files, as Parcel or IntakeRow gives parcel or
+    # intake_row.
+    #
+    # @rbs model: Model
+    # @rbs return: String
+    private def self.file_name: (Model model) -> String
+
     # One action per method of +model+ that writes, or, for a model with
     # none, one that updates each column, standing for the callers.
     #
     # @rbs model: Model
     # @rbs variables: Array[Variable]
     # @rbs return: Array[Action]
-    def self.actions: (Model model, Array[Variable] variables) -> Array[Action]
+    private def self.actions: (Model model, Array[Variable] variables) -> Array[Action]
 
     # @rbs model: Model
     # @rbs file: String
@@ -385,7 +385,7 @@ module QuintDriver
     # @rbs variables: Array[Variable]
     # @rbs actions: Array[Action]
     # @rbs return: String
-    def self.spec: (Model model, String file, String command, Array[Variable] variables, Array[Action] actions) -> String
+    private def self.spec: (Model model, String file, String command, Array[Variable] variables, Array[Action] actions) -> String
 
     # @rbs model: Model
     # @rbs qnt: String
@@ -393,7 +393,7 @@ module QuintDriver
     # @rbs actions: Array[Action]
     # @rbs read: ^(String) -> Model
     # @rbs return: String
-    def self.driver: (Model model, String qnt, Array[Variable] variables, Array[Action] actions, ^(String) -> Model read) -> String
+    private def self.driver: (Model model, String qnt, Array[Variable] variables, Array[Action] actions, ^(String) -> Model read) -> String
 
     # The spec of +page+: view and drain say what a page cache and a queue
     # do, each request leaves every variable as it was, and two
@@ -404,7 +404,7 @@ module QuintDriver
     # @rbs from: String
     # @rbs command: String
     # @rbs return: String
-    def self.page_spec: (Page page, String file, String from, String command) -> String
+    private def self.page_spec: (Page page, String file, String from, String command) -> String
 
     # The driver of +page+: requests through integration sessions, the page
     # read where caches_page writes it and compared with a fresh render, and
@@ -416,7 +416,7 @@ module QuintDriver
     # @rbs driver: String
     # @rbs read: ^(String) -> Model
     # @rbs return: String
-    def self.page_driver: (Page page, String qnt, String from, String driver, ^(String) -> Model read) -> String
+    private def self.page_driver: (Page page, String qnt, String from, String driver, ^(String) -> Model read) -> String
 
     # The lines that create the records of +model+ the driver names r1 and
     # r2, after the records each belongs_to of +variables+ names.
@@ -425,7 +425,7 @@ module QuintDriver
     # @rbs variables: Array[Variable]
     # @rbs read: ^(String) -> Model
     # @rbs return: Array[String]
-    def self.creation: (Model model, Array[Variable] variables, ^(String) -> Model read) -> Array[String]
+    private def self.creation: (Model model, Array[Variable] variables, ^(String) -> Model read) -> Array[String]
 
     # The lines that create +name+, a record of +model+ that the draft's
     # model points to, after one record of its own for each belongs_to it
@@ -439,20 +439,20 @@ module QuintDriver
     # @rbs read: ^(String) -> Model
     # @rbs through: Array[String]
     # @rbs return: Array[String]
-    def self.other: (Model model, String name, Hash[String, Integer] numbers, ^(String) -> Model read, ?Array[String] through) -> Array[String]
+    private def self.other: (Model model, String name, Hash[String, Integer] numbers, ^(String) -> Model read, ?Array[String] through) -> Array[String]
 
     # @rbs model: Model
     # @rbs name: String
     # @rbs attributes: Array[String]
     # @rbs return: String
-    def self.create: (Model model, String name, Array[String] attributes) -> String
+    private def self.create: (Model model, String name, Array[String] attributes) -> String
 
     # The lines of an RSpec example that put a stand-in in place of each call
     # +model+ makes outside the app.
     #
     # @rbs model: Model
     # @rbs return: String
-    def self.rspec_stand_ins: (Model model) -> String
+    private def self.rspec_stand_ins: (Model model) -> String
 
     # An RSpec example that replays Quint's traces of the spec at
     # +dir+/+file+.qnt on a +driver+ and checks each expectation on every
@@ -467,14 +467,14 @@ module QuintDriver
     # @rbs helper: String
     # @rbs setup: String
     # @rbs return: String
-    def self.rspec: (from: String, about: String, driver: String, dir: String, file: String, helper: String, setup: String) -> String
+    private def self.rspec: (from: String, about: String, driver: String, dir: String, file: String, helper: String, setup: String) -> String
 
     # Minitest has no partial double in Rails' test helper, so the test puts
     # each stand-in in place of the method itself and puts the method back.
     #
     # @rbs model: Model
     # @rbs return: String
-    def self.minitest_stand_ins: (Model model) -> String
+    private def self.minitest_stand_ins: (Model model) -> String
 
     # The Minitest test that does what Draft.rspec's example does, its class
     # named after +driver+.
@@ -485,7 +485,7 @@ module QuintDriver
     # @rbs file: String
     # @rbs setup: String
     # @rbs return: String
-    def self.minitest: (from: String, driver: String, dir: String, file: String, setup: String) -> String
+    private def self.minitest: (from: String, driver: String, dir: String, file: String, setup: String) -> String
 
     # The public methods of +model+ written under +root+ whose body has a
     # line Targets counts as a write, with their +calls+, and the bang
@@ -495,7 +495,7 @@ module QuintDriver
     # @rbs root: String
     # @rbs calls: Hash[String, Array[[String, String]]]
     # @rbs return: Array[Writer]
-    def self.writers: (untyped model, String root, Hash[String, Array[[ String, String ]]] calls) -> Array[Writer]
+    private def self.writers: (untyped model, String root, Hash[String, Array[[ String, String ]]] calls) -> Array[Writer]
 
     # The calls each method of +model+ written under +root+ makes on a
     # constant the app defines under +root+ that is no model, such as
@@ -504,26 +504,26 @@ module QuintDriver
     # @rbs model: untyped
     # @rbs root: String
     # @rbs return: Hash[String, Array[[String, String]]]
-    def self.calls: (untyped model, String root) -> Hash[String, Array[[ String, String ]]]
+    private def self.calls: (untyped model, String root) -> Hash[String, Array[[ String, String ]]]
 
     # @rbs reference: Reference
     # @rbs return: String
-    def self.records_of: (Reference reference) -> String
+    private def self.records_of: (Reference reference) -> String
 
     # @rbs variable: Variable
     # @rbs return: String
-    def self.set: (Variable variable) -> String
+    private def self.set: (Variable variable) -> String
 
     # @rbs variable: Variable
     # @rbs return: String
-    def self.initial: (Variable variable) -> String
+    private def self.initial: (Variable variable) -> String
 
     # @rbs value: plain
     # @rbs return: String
-    def self.literal: (plain value) -> String
+    private def self.literal: (plain value) -> String
 
     # @rbs name: String
     # @rbs return: String
-    def self.quint_name: (String name) -> String
+    private def self.quint_name: (String name) -> String
   end
 end

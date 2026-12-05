@@ -124,25 +124,25 @@ module QuintDriver
     # @rbs root: String
     # @rbs hits: Array[Hit] -- in the report's order
     # @rbs return: String?
-    def self.page_draft: (String root, Array[Hit] hits) -> String?
+    private def self.page_draft: (String root, Array[Hit] hits) -> String?
 
     # The lines of a file as written, the same lines with every comment,
     # string, heredoc and regexp body blanked, and the defs it holds.
     #
     # @rbs path: String
     # @rbs return: source
-    def self.read: (String path) -> source
+    private def self.read: (String path) -> source
 
     # @rbs node: Prism::Node
     # @rbs owner: String?
     # @rbs return: Array[Def]
-    def self.defs: (Prism::Node node, ?String? owner) -> Array[Def]
+    private def self.defs: (Prism::Node node, ?String? owner) -> Array[Def]
 
     # Every node of a def, its nested defs left out.
     #
     # @rbs node: Prism::Node
     # @rbs return: Array[Prism::Node]
-    def self.within: (Prism::Node node) -> Array[Prism::Node]
+    private def self.within: (Prism::Node node) -> Array[Prism::Node]
 
     # Whether a condition reads what the app stored, not only the method's
     # arguments: an attribute, an instance variable, a query on a class, or
@@ -153,29 +153,29 @@ module QuintDriver
     # @rbs node: Prism::Node
     # @rbs loaded: Array[Symbol]
     # @rbs return: bool
-    def self.stored?: (Prism::Node node, Array[Symbol] loaded) -> bool
+    private def self.stored?: (Prism::Node node, Array[Symbol] loaded) -> bool
 
     # The innermost def that holds +line+.
     #
     # @rbs defs: Array[Def]
     # @rbs line: Integer
     # @rbs return: Def?
-    def self.around: (Array[Def] defs, Integer line) -> Def?
+    private def self.around: (Array[Def] defs, Integer line) -> Def?
 
     # A write is a save, an update, a create or a destroy, or a call of a
     # method of the app that holds one, such as `parcel.assign_to!(...)`.
     #
     # @rbs sources: Hash[String, source]
     # @rbs return: Array[Hit]
-    def self.checked: (Hash[String, source] sources) -> Array[Hit]
+    private def self.checked: (Hash[String, source] sources) -> Array[Hit]
 
     # @rbs hits: Array[Hit]
     # @rbs sources: Hash[String, source]
     # @rbs return: Array[Hit]
-    def self.dropped: (Array[Hit] hits, Hash[String, source] sources) -> Array[Hit]
+    private def self.dropped: (Array[Hit] hits, Hash[String, source] sources) -> Array[Hit]
 
     # @rbs root: String
     # @rbs return: String
-    def self.none: (String root) -> String
+    private def self.none: (String root) -> String
   end
 end

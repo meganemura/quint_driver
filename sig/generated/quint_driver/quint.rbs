@@ -34,48 +34,11 @@ module QuintDriver
     # @rbs return: ir
     def self.compile: (String path, ?main: String?, ?flat: bool) -> ir
 
+    self.@locking: Thread::Mutex
+
     self.@compiled: Hash[Array[String?], [ Hash[String, String]?, ir ]]
 
     self.@locks: Hash[Array[String?], Thread::Mutex]
-
-    self.@locking: Thread::Mutex
-
-    # The text of +path+ and of each file it imports, directly or through
-    # another, by path. Quint resolves `from "name"` against the directory of
-    # the file that writes it, and adds .qnt to the name, also to one that
-    # ends in .qnt, so `from "start.qnt"` reads start.qnt.qnt. A name in
-    # a comment reads as an import too, which costs only a file read.
-    #
-    # @rbs path: String
-    # @rbs read: Hash[String, String]
-    # @rbs return: Hash[String, String]
-    def self.sources: (String path, ?Hash[String, String] read) -> Hash[String, String]
-
-    # @rbs path: String
-    # @rbs main: String?
-    # @rbs flat: bool
-    # @rbs return: ir
-    def self.compile_now: (String path, String? main, bool flat) -> ir
-
-    # Each name +main+ imports, so a flat compile whose --step is `and` of
-    # them keeps every definition +main+ imports, not only the ones its own
-    # declarations reach. quint 0.33.0 resolves the names of --step there
-    # and checks no type, so a value, a run, or a def with parameters stands
-    # in it as an action does. An instance adds no name: its definitions
-    # would bring its variables, which a trace of `quint run` lacks when
-    # nothing of +main+ reaches them, and init would leave them unassigned.
-    # An export can name a module by what an import of it calls it, such as
-    # A in `import base as A` and `export A.*`.
-    #
-    # @rbs ir: ir
-    # @rbs main: String?
-    # @rbs return: Array[String]
-    def self.imported_names: (ir ir, String? main) -> Array[String]
-
-    # @rbs declaration: ir
-    # @rbs import: ir
-    # @rbs return: ir
-    def self.renamed: (ir declaration, ir import) -> ir
 
     # What a simulation ran: +traces+ is how many traces quint ran, and
     # +violated+, when simulate was asked to violate a definition, how many
@@ -175,89 +138,8 @@ module QuintDriver
     # @rbs return: Verification
     def self.verify: (String path, invariant: String, max_steps: Integer, ?main: String?, ?step: String, ?backend: String) { (String trace) -> void } -> Verification
 
-    # Every state the model reaches from init in up to +max_steps+ moves,
-    # breadth first and each state once, until one breaks +invariant+. The
-    # moves to the first that does are a shortest path that breaks it, nil
-    # when none does, and the count is of the states reached.
-    #
-    # @rbs model: Model
-    # @rbs rules: Array[Spec::Rule]
-    # @rbs invariant: String
-    # @rbs max_steps: Integer
-    # @rbs return: [Array[move]?, Integer]
-    def self.search: (Model model, Array[Spec::Rule] rules, String invariant, Integer max_steps) -> [ Array[move]?, Integer ]
-
-    # Runs `quint verify` and returns the states of Apalache's counterexample
-    # as plain values, or nil when it found none. Apalache writes a folder of
-    # its own, _apalache-out, into the directory it starts in, so quint
-    # starts in +dir+, and the folder goes with it.
-    #
-    # @rbs path: String
-    # @rbs dir: String
-    # @rbs invariant: String
-    # @rbs max_steps: Integer
-    # @rbs main: String?
-    # @rbs step: String
-    # @rbs return: Array[Hash[String, plain]]?
-    def self.apalache: (String path, String dir, invariant: String, max_steps: Integer, main: String?, step: String) -> Array[Hash[String, plain]]?
-
-    # The moves of the model through +states+, plain values that start at
-    # init. Several moves can reach one state, and the first in the model's
-    # fixed order is as true an account of the step as any.
-    #
-    # @rbs model: Model
-    # @rbs rules: Array[Spec::Rule]
-    # @rbs states: Array[Hash[String, plain]]
-    # @rbs return: Array[move]
-    def self.walk: (Model model, Array[Spec::Rule] rules, Array[Hash[String, plain]] states) -> Array[move]
-
-    # Raises ArgumentError when +step+ names no action without parameters, or
-    # +reach+ or +violate+ no predicate. quint finds that out only while it
-    # runs, and its two evaluators each say "Expected boolean" in words of
-    # their own. A name the module does not declare may be one it imports,
-    # which this IR does not hold, so the check it returns reads quint's
-    # output for a name quint did not find either.
-    #
-    # @rbs path: String
-    # @rbs main: String?
-    # @rbs step: String
-    # @rbs reach: String?
-    # @rbs violate: String?
-    # @rbs return: ^(String output) -> void
-    def self.runnable!: (String path, main: String?, step: String, reach: String?, violate: String?) -> ^(String output) -> void
-
     # What an argument that names a declaration of +kind+ takes, in words.
     TAKES: Hash[String, String]
-
-    # Raises ArgumentError: +argument+ names +name+, which is +what+, and
-    # takes a declaration of +kind+. +kinds+ holds the kind of each name of
-    # the module, so the message lists the names that fit.
-    #
-    # @rbs argument: String
-    # @rbs name: String?
-    # @rbs what: String
-    # @rbs kind: String
-    # @rbs kinds: Hash[String, String]
-    # @rbs return: bot
-    def self.misnamed: (String argument, String? name, String what, String kind, Hash[String, String] kinds) -> bot
-
-    # Quint's own --init could name another action, but a trace names its
-    # first step after that action, the model and the machine step through
-    # init, and a driver reads init: one name keeps the four alike.
-    #
-    # @rbs main: String
-    # @rbs return: String
-    def self.without_init: (String main) -> String
-
-    # What a declaration is, as a step, a reach, a violate, or an invariant
-    # has to tell: a variant quint declares as a val, or as a def when it
-    # carries a value. A val and a def without parameters both read as a
-    # value: the keyword changes nothing any of them needs.
-    #
-    # @rbs declaration: ir
-    # @rbs types: Hash[String, ir]
-    # @rbs return: String
-    def self.kind_of: (ir declaration, Hash[String, ir] types) -> String
 
     # Writes the trace of the run named +name+, such as
     # `run lendTest = init.then(...)`, and yields its file. +main+ names the
@@ -273,40 +155,7 @@ module QuintDriver
     # @rbs return: Array[String]
     def self.test: (String path, String name, seed: String | Integer, ?main: String?) { (String trace) -> void } -> Array[String]
 
-    # The call that writes the same traces again, with the spec named as
-    # raised in names a frame.
-    #
-    # @rbs method: String
-    # @rbs path: String
-    # @rbs *names: String
-    # @rbs **options: (String | Integer)?
-    # @rbs return: String
-    def self.call: (String method, String path, *String names, **(String | Integer)? options) -> String
-
-    # The trace files go with their directory, so a replay's failure names
-    # its trace by +seed+ and +written_by+, the call that writes it again,
-    # instead of by its path. A check of every path takes no seed.
-    #
-    # @rbs traces: Array[String]
-    # @rbs seed: (String | Integer)?
-    # @rbs written_by: String
-    # @rbs &: (String trace) -> void
-    # @rbs return: Array[String]
-    def self.yield_traces: (Array[String] traces, seed: (String | Integer)?, written_by: String) { (String trace) -> void } -> Array[String]
-
     self.@written: Hash[String, { seed: (String | Integer)?, written_by: String }]
-
-    # Names +trace+ on a +failure+ that names none and, while a simulate or
-    # test block is yielding it, the seed and the call that write it again.
-    # It keeps its class and cause, and leaves quint_driver's frames out of its
-    # backtrace, as Agreement.outside says. Trace.replay calls it too, so
-    # a block that rescues a replay's failure reads what the caller of
-    # simulate reads.
-    #
-    # @rbs failure: named
-    # @rbs trace: String
-    # @rbs return: named
-    def self.name_trace: (named failure, String trace) -> named
 
     # The Rust evaluator quint 0.33.0 runs under `quint run --backend rust`.
     # Its stdin format is not a documented interface, so the gem reads only
@@ -327,6 +176,157 @@ module QuintDriver
     # @rbs return: String?
     def self.evaluator: () -> String?
 
+    # The text of +path+ and of each file it imports, directly or through
+    # another, by path. Quint resolves `from "name"` against the directory of
+    # the file that writes it, and adds .qnt to the name, also to one that
+    # ends in .qnt, so `from "start.qnt"` reads start.qnt.qnt. A name in
+    # a comment reads as an import too, which costs only a file read.
+    #
+    # @rbs path: String
+    # @rbs read: Hash[String, String]
+    # @rbs return: Hash[String, String]
+    private def self.sources: (String path, ?Hash[String, String] read) -> Hash[String, String]
+
+    # @rbs path: String
+    # @rbs main: String?
+    # @rbs flat: bool
+    # @rbs return: ir
+    private def self.compile_now: (String path, String? main, bool flat) -> ir
+
+    # Each name +main+ imports, so a flat compile whose --step is `and` of
+    # them keeps every definition +main+ imports, not only the ones its own
+    # declarations reach. quint 0.33.0 resolves the names of --step there
+    # and checks no type, so a value, a run, or a def with parameters stands
+    # in it as an action does. An instance adds no name: its definitions
+    # would bring its variables, which a trace of `quint run` lacks when
+    # nothing of +main+ reaches them, and init would leave them unassigned.
+    # An export can name a module by what an import of it calls it, such as
+    # A in `import base as A` and `export A.*`.
+    #
+    # @rbs ir: ir
+    # @rbs main: String?
+    # @rbs return: Array[String]
+    private def self.imported_names: (ir ir, String? main) -> Array[String]
+
+    # @rbs declaration: ir
+    # @rbs import: ir
+    # @rbs return: ir
+    private def self.renamed: (ir declaration, ir import) -> ir
+
+    # Every state the model reaches from init in up to +max_steps+ moves,
+    # breadth first and each state once, until one breaks +invariant+. The
+    # moves to the first that does are a shortest path that breaks it, nil
+    # when none does, and the count is of the states reached.
+    #
+    # @rbs model: Model
+    # @rbs rules: Array[Spec::Rule]
+    # @rbs invariant: String
+    # @rbs max_steps: Integer
+    # @rbs return: [Array[move]?, Integer]
+    private def self.search: (Model model, Array[Spec::Rule] rules, String invariant, Integer max_steps) -> [ Array[move]?, Integer ]
+
+    # Runs `quint verify` and returns the states of Apalache's counterexample
+    # as plain values, or nil when it found none. Apalache writes a folder of
+    # its own, _apalache-out, into the directory it starts in, so quint
+    # starts in +dir+, and the folder goes with it.
+    #
+    # @rbs path: String
+    # @rbs dir: String
+    # @rbs invariant: String
+    # @rbs max_steps: Integer
+    # @rbs main: String?
+    # @rbs step: String
+    # @rbs return: Array[Hash[String, plain]]?
+    private def self.apalache: (String path, String dir, invariant: String, max_steps: Integer, main: String?, step: String) -> Array[Hash[String, plain]]?
+
+    # The moves of the model through +states+, plain values that start at
+    # init. Several moves can reach one state, and the first in the model's
+    # fixed order is as true an account of the step as any.
+    #
+    # @rbs model: Model
+    # @rbs rules: Array[Spec::Rule]
+    # @rbs states: Array[Hash[String, plain]]
+    # @rbs return: Array[move]
+    private def self.walk: (Model model, Array[Spec::Rule] rules, Array[Hash[String, plain]] states) -> Array[move]
+
+    # Raises ArgumentError when +step+ names no action without parameters, or
+    # +reach+ or +violate+ no predicate. quint finds that out only while it
+    # runs, and its two evaluators each say "Expected boolean" in words of
+    # their own. A name the module does not declare may be one it imports,
+    # which this IR does not hold, so the check it returns reads quint's
+    # output for a name quint did not find either.
+    #
+    # @rbs path: String
+    # @rbs main: String?
+    # @rbs step: String
+    # @rbs reach: String?
+    # @rbs violate: String?
+    # @rbs return: ^(String output) -> void
+    private def self.runnable!: (String path, main: String?, step: String, reach: String?, violate: String?) -> ^(String output) -> void
+
+    # Raises ArgumentError: +argument+ names +name+, which is +what+, and
+    # takes a declaration of +kind+. +kinds+ holds the kind of each name of
+    # the module, so the message lists the names that fit.
+    #
+    # @rbs argument: String
+    # @rbs name: String?
+    # @rbs what: String
+    # @rbs kind: String
+    # @rbs kinds: Hash[String, String]
+    # @rbs return: bot
+    private def self.misnamed: (String argument, String? name, String what, String kind, Hash[String, String] kinds) -> bot
+
+    # Quint's own --init could name another action, but a trace names its
+    # first step after that action, the model and the machine step through
+    # init, and a driver reads init: one name keeps the four alike.
+    #
+    # @rbs main: String
+    # @rbs return: String
+    private def self.without_init: (String main) -> String
+
+    # What a declaration is, as a step, a reach, a violate, or an invariant
+    # has to tell: a variant quint declares as a val, or as a def when it
+    # carries a value. A val and a def without parameters both read as a
+    # value: the keyword changes nothing any of them needs.
+    #
+    # @rbs declaration: ir
+    # @rbs types: Hash[String, ir]
+    # @rbs return: String
+    private def self.kind_of: (ir declaration, Hash[String, ir] types) -> String
+
+    # The call that writes the same traces again, with the spec named as
+    # raised in names a frame.
+    #
+    # @rbs method: String
+    # @rbs path: String
+    # @rbs *names: String
+    # @rbs **options: (String | Integer)?
+    # @rbs return: String
+    private def self.call: (String method, String path, *String names, **(String | Integer)? options) -> String
+
+    # The trace files go with their directory, so a replay's failure names
+    # its trace by +seed+ and +written_by+, the call that writes it again,
+    # instead of by its path. A check of every path takes no seed.
+    #
+    # @rbs traces: Array[String]
+    # @rbs seed: (String | Integer)?
+    # @rbs written_by: String
+    # @rbs &: (String trace) -> void
+    # @rbs return: Array[String]
+    private def self.yield_traces: (Array[String] traces, seed: (String | Integer)?, written_by: String) { (String trace) -> void } -> Array[String]
+
+    # Names +trace+ on a +failure+ that names none and, while a simulate or
+    # test block is yielding it, the seed and the call that write it again.
+    # It keeps its class and cause, and leaves quint_driver's frames out of its
+    # backtrace, as Agreement.outside says. Trace.replay calls it too, so
+    # a block that rescues a replay's failure reads what the caller of
+    # simulate reads.
+    #
+    # @rbs failure: named
+    # @rbs trace: String
+    # @rbs return: named
+    private def self.name_trace: (named failure, String trace) -> named
+
     # What `quint run --mbt` sends the evaluator for this call, or nil when
     # +step+ is no action of the module or +reach+ or +violate+ no definition
     # of it, so `quint run` reports it.
@@ -340,7 +340,7 @@ module QuintDriver
     # @rbs reach: String?
     # @rbs violate: String?
     # @rbs return: evaluator_input?
-    def self.evaluator_input: (String path, traces: Integer, max_steps: Integer, seed: String | Integer, main: String?, step: String, reach: String?, violate: String?) -> evaluator_input?
+    private def self.evaluator_input: (String path, traces: Integer, max_steps: Integer, seed: String | Integer, main: String?, step: String, reach: String?, violate: String?) -> evaluator_input?
 
     # Writes each trace the evaluator returns as quint would: trace_0.itf.json
     # onwards, in the order it returns them.
@@ -349,7 +349,7 @@ module QuintDriver
     # @rbs input: evaluator_input
     # @rbs dir: String
     # @rbs return: void
-    def self.write_traces: (String evaluator, evaluator_input input, String dir) -> void
+    private def self.write_traces: (String evaluator, evaluator_input input, String dir) -> void
 
     # QUINT is a shell command, such as `npx --yes ...`, so the line runs
     # through a shell, and each word after it is quoted: an app's folder can
@@ -364,13 +364,13 @@ module QuintDriver
     # @rbs stdout: String?
     # @rbs chdir: String
     # @rbs return: [String, Process::Status]
-    def self.capture: (*String | Integer words, ?stdout: String?, ?chdir: String) -> [ String, Process::Status ]
+    private def self.capture: (*String | Integer words, ?stdout: String?, ?chdir: String) -> [ String, Process::Status ]
 
     # A failure of quint's, raised from the caller's line: the spec is the
     # caller's, so its frame leads, as a refused argument's does.
     #
     # @rbs message: String
     # @rbs return: bot
-    def self.failed: (String message) -> bot
+    private def self.failed: (String message) -> bot
   end
 end

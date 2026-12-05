@@ -148,159 +148,162 @@ module QuintDriver
       draft ? "#{ranked}\n#{draft}\n" : ranked
     end
 
-    # The command that drafts a spec of a cached page, when a hit keeps a
-    # page as a file. The model is the one a controller that caches a page
-    # is named after, as products_controller.rb names Product, and MODEL
-    # when no controller does. A job or a mail alone names no page to hold.
-    # An app caches pages of controllers that name no model too, such as an
-    # about page, so a controller whose model has a file in app/models
-    # comes first, and among those the one the report ranks highest.
-    #
-    # @rbs root: String
-    # @rbs hits: Array[Hit] -- in the report's order
-    # @rbs return: String?
-    def self.page_draft(root, hits)
-      files = hits.select { _1.kind == "cache" && _1.code.match?(PAGE_CACHE) }.map(&:file).uniq
-      return if files.empty?
+    class << self
+      private
 
-      models = files.grep(%r{\Aapp/controllers/(.+/)?\w+_controller\.rb\z}).map do |controller|
-        File.basename(controller, "_controller.rb").sub(/ies\z/, "y").sub(/(ss|us|x|z|ch|sh)es\z/, '\1').sub(/(?<!s)s\z/, "")
+      # The command that drafts a spec of a cached page, when a hit keeps a
+      # page as a file. The model is the one a controller that caches a page
+      # is named after, as products_controller.rb names Product, and MODEL
+      # when no controller does. A job or a mail alone names no page to hold.
+      # An app caches pages of controllers that name no model too, such as an
+      # about page, so a controller whose model has a file in app/models
+      # comes first, and among those the one the report ranks highest.
+      #
+      # @rbs root: String
+      # @rbs hits: Array[Hit] -- in the report's order
+      # @rbs return: String?
+      def page_draft(root, hits)
+        files = hits.select { _1.kind == "cache" && _1.code.match?(PAGE_CACHE) }.map(&:file).uniq
+        return if files.empty?
+
+        models = files.grep(%r{\Aapp/controllers/(.+/)?\w+_controller\.rb\z}).map do |controller|
+          File.basename(controller, "_controller.rb").sub(/ies\z/, "y").sub(/(ss|us|x|z|ch|sh)es\z/, '\1').sub(/(?<!s)s\z/, "")
+        end
+        singular = models.find { File.file?(File.join(root, "app/models/#{_1}.rb")) } || models.first
+        unless singular
+          return "next: bundle exec quint_driver draft MODEL --page-cache, with MODEL the model whose page these lines cache, " \
+                 "writes a spec of the page and the jobs that refill it"
+        end
+
+        "next: bundle exec quint_driver draft #{singular.split('_').map(&:capitalize).join} --page-cache " \
+          "writes a spec of the cached page and the jobs that refill it"
       end
-      singular = models.find { File.file?(File.join(root, "app/models/#{_1}.rb")) } || models.first
-      unless singular
-        return "next: bundle exec quint_driver draft MODEL --page-cache, with MODEL the model whose page these lines cache, " \
-               "writes a spec of the page and the jobs that refill it"
+
+      # The lines of a file as written, the same lines with every comment,
+      # string, heredoc and regexp body blanked, and the defs it holds.
+      #
+      # @rbs path: String
+      # @rbs return: source
+      def read(path)
+        source = File.read(path, encoding: "UTF-8").scrub
+        code = source.b
+        Prism.lex(source).value.each do |token, _|
+          next unless %i[COMMENT EMBDOC_BEGIN EMBDOC_LINE EMBDOC_END STRING_CONTENT HEREDOC_END __END__].include?(token.type)
+
+          range = token.location.start_offset...token.location.end_offset
+          blanked = code[range] #: String
+          code[range] = blanked.gsub(/[^\n]/n, " ")
+        end
+        [ source.lines(chomp: true), code.force_encoding("UTF-8").scrub.lines(chomp: true), defs(Prism.parse(source).value) ]
       end
 
-      "next: bundle exec quint_driver draft #{singular.split('_').map(&:capitalize).join} --page-cache " \
-        "writes a spec of the cached page and the jobs that refill it"
-    end
-
-    # The lines of a file as written, the same lines with every comment,
-    # string, heredoc and regexp body blanked, and the defs it holds.
-    #
-    # @rbs path: String
-    # @rbs return: source
-    def self.read(path)
-      source = File.read(path, encoding: "UTF-8").scrub
-      code = source.b
-      Prism.lex(source).value.each do |token, _|
-        next unless %i[COMMENT EMBDOC_BEGIN EMBDOC_LINE EMBDOC_END STRING_CONTENT HEREDOC_END __END__].include?(token.type)
-
-        range = token.location.start_offset...token.location.end_offset
-        blanked = code[range] #: String
-        code[range] = blanked.gsub(/[^\n]/n, " ")
-      end
-      [ source.lines(chomp: true), code.force_encoding("UTF-8").scrub.lines(chomp: true), defs(Prism.parse(source).value) ]
-    end
-
-    # @rbs node: Prism::Node
-    # @rbs owner: String?
-    # @rbs return: Array[Def]
-    def self.defs(node, owner = nil)
-      case node
-      when Prism::ClassNode, Prism::ModuleNode
-        name = node.constant_path.slice.split("::").last
-        node.compact_child_nodes.flat_map { defs(_1, name) }
-      when Prism::DefNode
-        writes = within(node).grep(Prism::LocalVariableWriteNode) #: Array[Prism::LocalVariableWriteNode]
-        loaded = 2.times.reduce([]) { |known, _| writes.select { stored?(_1.value, known) }.map(&:name) }
-        checks = within(node).filter_map { _1.predicate if _1.is_a?(Prism::IfNode) || _1.is_a?(Prism::UnlessNode) }
-                             .select { stored?(_1, loaded) }.map { _1.location.start_line }
-        [ Def.new(node.name.to_s, owner, node.location.start_line, node.location.end_line, checks),
-          *node.compact_child_nodes.flat_map { defs(_1, owner) } ]
-      else node.compact_child_nodes.flat_map { defs(_1, owner) }
-      end
-    end
-
-    # Every node of a def, its nested defs left out.
-    #
-    # @rbs node: Prism::Node
-    # @rbs return: Array[Prism::Node]
-    def self.within(node)
-      node.compact_child_nodes.flat_map { _1.is_a?(Prism::DefNode) ? [] : [ _1, *within(_1) ] }
-    end
-
-    # Whether a condition reads what the app stored, not only the method's
-    # arguments: an attribute, an instance variable, a query on a class, or
-    # a local the def loaded from one of those. A check of an argument alone
-    # cannot go stale between the read and the write, so it is no sign of a
-    # race.
-    #
-    # @rbs node: Prism::Node
-    # @rbs loaded: Array[Symbol]
-    # @rbs return: bool
-    def self.stored?(node, loaded)
-      case node
-      when Prism::InstanceVariableReadNode, Prism::ConstantReadNode, Prism::ConstantPathNode then true
-      when Prism::LocalVariableReadNode then loaded.include?(node.name)
-      when Prism::CallNode
-        node.receiver.nil? && node.variable_call? && !%i[params request].include?(node.name) ||
-          node.compact_child_nodes.any? { stored?(_1, loaded) }
-      else node.compact_child_nodes.any? { stored?(_1, loaded) }
-      end
-    end
-
-    # The innermost def that holds +line+.
-    #
-    # @rbs defs: Array[Def]
-    # @rbs line: Integer
-    # @rbs return: Def?
-    def self.around(defs, line) = defs.select { _1.first <= line && line <= _1.last }.min_by { _1.last - _1.first }
-
-    # A write is a save, an update, a create or a destroy, or a call of a
-    # method of the app that holds one, such as `parcel.assign_to!(...)`.
-    #
-    # @rbs sources: Hash[String, source]
-    # @rbs return: Array[Hit]
-    def self.checked(sources)
-      writers = sources.values.flat_map do |_, code, defs|
-        defs.select { |method| (method.first..method.last).any? { code[_1 - 1].to_s.match?(WRITE) } }.map(&:name)
-      end.uniq - COMMON
-      # A writer called on self, as in `next unless link_whole(file, text)`,
-      # needs its parenthesis, so a local of the same name does not count.
-      names = writers.map { Regexp.escape(_1) }.join("|")
-      write = writers.empty? ? WRITE : Regexp.union(WRITE, /\.(#{names})(\(|\s|\z)|(?<![\w.:@$])(#{names})\(/)
-      sources.flat_map do |file, (lines, code, defs)|
-        defs.flat_map do |method|
-          check = method.checks.min or next []
-          body = (method.first - 1...method.last).map { [ _1 + 1, code[_1].to_s ] } #: Array[[Integer, String]]
-          next [] if body.any? { |_, text| text.match?(LOCK) }
-
-          body.select { |line, _| line > check }
-              .filter_map { |line, text| Hit.new("check-then-write", file, line, lines[line - 1].strip) if text.match?(write) }
+      # @rbs node: Prism::Node
+      # @rbs owner: String?
+      # @rbs return: Array[Def]
+      def defs(node, owner = nil)
+        case node
+        when Prism::ClassNode, Prism::ModuleNode
+          name = node.constant_path.slice.split("::").last
+          node.compact_child_nodes.flat_map { defs(_1, name) }
+        when Prism::DefNode
+          writes = within(node).grep(Prism::LocalVariableWriteNode) #: Array[Prism::LocalVariableWriteNode]
+          loaded = 2.times.reduce([]) { |known, _| writes.select { stored?(_1.value, known) }.map(&:name) }
+          checks = within(node).filter_map { _1.predicate if _1.is_a?(Prism::IfNode) || _1.is_a?(Prism::UnlessNode) }
+                               .select { stored?(_1, loaded) }.map { _1.location.start_line }
+          [ Def.new(node.name.to_s, owner, node.location.start_line, node.location.end_line, checks),
+            *node.compact_child_nodes.flat_map { defs(_1, owner) } ]
+        else node.compact_child_nodes.flat_map { defs(_1, owner) }
         end
       end
-    end
 
-    # @rbs hits: Array[Hit]
-    # @rbs sources: Hash[String, source]
-    # @rbs return: Array[Hit]
-    def self.dropped(hits, sources)
-      methods = hits.select { %w[unchecked-save answers-false].include?(_1.kind) }.filter_map { around(sources[_1.file][2], _1.line) }.uniq
-      return [] if methods.empty?
+      # Every node of a def, its nested defs left out.
+      #
+      # @rbs node: Prism::Node
+      # @rbs return: Array[Prism::Node]
+      def within(node)
+        node.compact_child_nodes.flat_map { _1.is_a?(Prism::DefNode) ? [] : [ _1, *within(_1) ] }
+      end
 
-      sources.flat_map do |file, (lines, code, defs)|
-        code.each_with_index.filter_map do |text, index|
-          next if text.match?(/\A\s*def /)
+      # Whether a condition reads what the app stored, not only the method's
+      # arguments: an attribute, an instance variable, a query on a class, or
+      # a local the def loaded from one of those. A check of an argument alone
+      # cannot go stale between the read and the write, so it is no sign of a
+      # race.
+      #
+      # @rbs node: Prism::Node
+      # @rbs loaded: Array[Symbol]
+      # @rbs return: bool
+      def stored?(node, loaded)
+        case node
+        when Prism::InstanceVariableReadNode, Prism::ConstantReadNode, Prism::ConstantPathNode then true
+        when Prism::LocalVariableReadNode then loaded.include?(node.name)
+        when Prism::CallNode
+          node.receiver.nil? && node.variable_call? && !%i[params request].include?(node.name) ||
+            node.compact_child_nodes.any? { stored?(_1, loaded) }
+        else node.compact_child_nodes.any? { stored?(_1, loaded) }
+        end
+      end
 
-          called = methods.find do |method|
-            text.match?(/\A\s*([@\w:.()]+\.)?#{Regexp.escape(method.name)}(\(.*\))?\s*\z/) &&
-              (!COMMON.include?(method.name) || (method.owner && text.match?(/\b#{Regexp.escape(method.owner)}\b/)))
+      # The innermost def that holds +line+.
+      #
+      # @rbs defs: Array[Def]
+      # @rbs line: Integer
+      # @rbs return: Def?
+      def around(defs, line) = defs.select { _1.first <= line && line <= _1.last }.min_by { _1.last - _1.first }
+
+      # A write is a save, an update, a create or a destroy, or a call of a
+      # method of the app that holds one, such as `parcel.assign_to!(...)`.
+      #
+      # @rbs sources: Hash[String, source]
+      # @rbs return: Array[Hit]
+      def checked(sources)
+        writers = sources.values.flat_map do |_, code, defs|
+          defs.select { |method| (method.first..method.last).any? { code[_1 - 1].to_s.match?(WRITE) } }.map(&:name)
+        end.uniq - COMMON
+        # A writer called on self, as in `next unless link_whole(file, text)`,
+        # needs its parenthesis, so a local of the same name does not count.
+        names = writers.map { Regexp.escape(_1) }.join("|")
+        write = writers.empty? ? WRITE : Regexp.union(WRITE, /\.(#{names})(\(|\s|\z)|(?<![\w.:@$])(#{names})\(/)
+        sources.flat_map do |file, (lines, code, defs)|
+          defs.flat_map do |method|
+            check = method.checks.min or next []
+            body = (method.first - 1...method.last).map { [ _1 + 1, code[_1].to_s ] } #: Array[[Integer, String]]
+            next [] if body.any? { |_, text| text.match?(LOCK) }
+
+            body.select { |line, _| line > check }
+                .filter_map { |line, text| Hit.new("check-then-write", file, line, lines[line - 1].strip) if text.match?(write) }
           end
-          Hit.new("dropped-result", file, index + 1, lines[index].strip) if called
         end
       end
-    end
 
-    # @rbs root: String
-    # @rbs return: String
-    def self.none(root)
-      <<~TEXT
-        No hit under #{root}/app or #{root}/lib.
-        That says no line matched, not that a hunt cannot pay here. List the entry points (controllers, jobs, rake tasks), ask which of them write the same rows, and read where one of them calls a service that can fail.
-      TEXT
+      # @rbs hits: Array[Hit]
+      # @rbs sources: Hash[String, source]
+      # @rbs return: Array[Hit]
+      def dropped(hits, sources)
+        methods = hits.select { %w[unchecked-save answers-false].include?(_1.kind) }.filter_map { around(sources[_1.file][2], _1.line) }.uniq
+        return [] if methods.empty?
+
+        sources.flat_map do |file, (lines, code, defs)|
+          code.each_with_index.filter_map do |text, index|
+            next if text.match?(/\A\s*def /)
+
+            called = methods.find do |method|
+              text.match?(/\A\s*([@\w:.()]+\.)?#{Regexp.escape(method.name)}(\(.*\))?\s*\z/) &&
+                (!COMMON.include?(method.name) || (method.owner && text.match?(/\b#{Regexp.escape(method.owner)}\b/)))
+            end
+            Hit.new("dropped-result", file, index + 1, lines[index].strip) if called
+          end
+        end
+      end
+
+      # @rbs root: String
+      # @rbs return: String
+      def none(root)
+        <<~TEXT
+          No hit under #{root}/app or #{root}/lib.
+          That says no line matched, not that a hunt cannot pay here. List the entry points (controllers, jobs, rake tasks), ask which of them write the same rows, and read where one of them calls a service that can fail.
+        TEXT
+      end
     end
-    private_class_method :read, :defs, :within, :stored?, :around, :checked, :dropped, :none, :page_draft
   end
 end

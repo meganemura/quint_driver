@@ -31,20 +31,6 @@ module QuintDriver
     # @rbs return: Array[Step]
     def self.steps: (String path, ?state: Array[String], ?action: Array[String]?) -> Array[Step]
 
-    # quint wraps each pick in an Option of its own: Some when the move made
-    # it, None when it did not. Only that wrapper is taken off, so a pick the
-    # move made of the spec's own None is nil and still present.
-    #
-    # @rbs picks: Hash[String, Hash[String, json]]
-    # @rbs return: picks
-    def self.made: (Hash[String, Hash[String, json]] picks) -> picks
-
-    # @rbs values: Hash[String, plain]
-    # @rbs path: Array[String]
-    # @rbs index: Integer
-    # @rbs return: plain
-    def self.at: (Hash[String, plain] values, Array[String] path, Integer index) -> plain
-
     # +log+, an IO such as $stdout, gets each step before the driver runs it.
     # +state+ and +action+ are paths into each state, as Trace.steps reads them.
     # +observe+ names definitions of +spec+, a Spec, that derive a value from
@@ -71,26 +57,6 @@ module QuintDriver
     # @rbs return: Array[Step]
     def self.replay: (String path, _Driver driver, ?log: _Log?, ?state: Array[String], ?action: Array[String]?, ?spec: Spec?, ?observe: Array[String | Symbol], ?ignore: Array[String | Symbol], ?invariants: Array[String | Symbol]) -> Array[Step]
 
-    # The value of each definition +observe+ and +invariants+ name, in each
-    # state of the trace, so a name refused or one the model cannot
-    # evaluate fails before the driver runs a step. The model reads the
-    # state as quint wrote it, so the driver's steps never pass through the
-    # model; it reads only the spec's variables, so the mbt:: entries stay.
-    #
-    # @rbs path: String
-    # @rbs spec: Spec?
-    # @rbs observe: Array[String]
-    # @rbs invariants: Array[String]
-    # @rbs return: Array[Hash[String, plain]] | Hash[Integer, Hash[String, plain]]
-    def self.evaluated: (String path, Spec? spec, observe: Array[String], invariants: Array[String]) -> (Array[Hash[String, plain]] | Hash[Integer, Hash[String, plain]])
-
-    # The spec's variables in state +index+ of the trace, as plain values.
-    #
-    # @rbs path: String
-    # @rbs index: Integer
-    # @rbs return: Hash[String, plain]
-    def self.variables: (String path, Integer index) -> Hash[String, plain]
-
     # What decode gives: a plain value without a block, and the model's
     # value with one. Steep checks a body against each overload, and the
     # one body holds both cases, so each caller says which it reads.
@@ -107,6 +73,40 @@ module QuintDriver
     # @rbs return: decoded
     def self.decode: (json value) ?{ (String tag, Model::value inner) -> Model::value } -> decoded
 
+    # quint wraps each pick in an Option of its own: Some when the move made
+    # it, None when it did not. Only that wrapper is taken off, so a pick the
+    # move made of the spec's own None is nil and still present.
+    #
+    # @rbs picks: Hash[String, Hash[String, json]]
+    # @rbs return: picks
+    private def self.made: (Hash[String, Hash[String, json]] picks) -> picks
+
+    # @rbs values: Hash[String, plain]
+    # @rbs path: Array[String]
+    # @rbs index: Integer
+    # @rbs return: plain
+    private def self.at: (Hash[String, plain] values, Array[String] path, Integer index) -> plain
+
+    # The value of each definition +observe+ and +invariants+ name, in each
+    # state of the trace, so a name refused or one the model cannot
+    # evaluate fails before the driver runs a step. The model reads the
+    # state as quint wrote it, so the driver's steps never pass through the
+    # model; it reads only the spec's variables, so the mbt:: entries stay.
+    #
+    # @rbs path: String
+    # @rbs spec: Spec?
+    # @rbs observe: Array[String]
+    # @rbs invariants: Array[String]
+    # @rbs return: Array[Hash[String, plain]] | Hash[Integer, Hash[String, plain]]
+    private def self.evaluated: (String path, Spec? spec, observe: Array[String], invariants: Array[String]) -> (Array[Hash[String, plain]] | Hash[Integer, Hash[String, plain]])
+
+    # The spec's variables in state +index+ of the trace, as plain values.
+    #
+    # @rbs path: String
+    # @rbs index: Integer
+    # @rbs return: Hash[String, plain]
+    private def self.variables: (String path, Integer index) -> Hash[String, plain]
+
     # Writes +moves+, from init, as `quint run --mbt` writes a trace: each
     # state names the action that reached it and the picks its move made, so
     # Trace.steps and Trace.replay read the file as one of quint's.
@@ -114,7 +114,7 @@ module QuintDriver
     # @rbs file: String
     # @rbs moves: Array[Quint::move]
     # @rbs return: void
-    def self.write: (String file, Array[Quint::move] moves) -> void
+    private def self.write: (String file, Array[Quint::move] moves) -> void
 
     # A model's value as ITF that decode reads back as the same value. A
     # record is a #map: the model holds a record and a map with string keys
@@ -123,6 +123,6 @@ module QuintDriver
     #
     # @rbs value: Model::value
     # @rbs return: json
-    def self.encode: (Model::value value) -> json
+    private def self.encode: (Model::value value) -> json
   end
 end

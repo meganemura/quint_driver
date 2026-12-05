@@ -60,104 +60,6 @@ module QuintDriver
     @locks = {}
     @locking = Mutex.new
 
-    # The text of +path+ and of each file it imports, directly or through
-    # another, by path. Quint resolves `from "name"` against the directory of
-    # the file that writes it, and adds .qnt to the name, also to one that
-    # ends in .qnt, so `from "start.qnt"` reads start.qnt.qnt. A name in
-    # a comment reads as an import too, which costs only a file read.
-    #
-    # @rbs path: String
-    # @rbs read: Hash[String, String]
-    # @rbs return: Hash[String, String]
-    def self.sources(path, read = {})
-      path = File.expand_path(path)
-      return read if read.key?(path) || !File.file?(path)
-
-      read[path] = File.read(path)
-      read[path].scan(/\bfrom\s+"([^"]+)"/) do |(name)|
-        sources(File.join(File.dirname(path), "#{name}.qnt"), read)
-      end
-      read
-    end
-
-    # @rbs path: String
-    # @rbs main: String?
-    # @rbs flat: bool
-    # @rbs return: ir
-    def self.compile_now(path, main, flat)
-      Dir.mktmpdir("quint") do |dir|
-        # Into a file: through a pipe, quint exits before its 64 KB of JSON is
-        # out. With --out, quint writes the modules as the file has them; on
-        # stdout it prints the main module flattened. The shell makes that file
-        # before quint runs, so a flat compile that fails leaves it empty.
-        out = File.join(dir, "ir.json")
-        words = [ "compile", "--target", "json", path, *([ "--main", main ] if main), "--init", "true" ] #: Array[String]
-        output, status = if flat
-                           capture(*words, "--step", "and(true, #{imported_names(compile(path, main:), main).join(', ')})", stdout: out)
-                         else
-                           capture(*words, "--step", "true", "--out", out)
-                         end
-        ir = begin
-          File.size?(out) ? JSON.parse(File.read(out), freeze: true) : {} #: ir
-        rescue JSON::ParserError
-          # A flat compile that fails to flatten prints the module text
-          # instead, and its error with the stack of quint's own code.
-          output = "#{output.gsub(/^ +at .*\n?/, '').rstrip}\nquint flattens every module of the file, so the module that lacks the name may be another one"
-          { "stage" => "flattening" }
-        end
-        return ir if status.success? && ir.key?("modules")
-
-        # With --out, quint writes its errors into the file and prints nothing;
-        # a missing spec leaves no error at all, only the stage it stopped at,
-        # and a missing module only the modules the file has. quint lists them
-        # in an order an edit to one module can change; it numbers a module
-        # after the text it parses, so its id gives the order of the file.
-        modules = ir.fetch("modules", []).sort_by { _1["id"] }.map { _1["name"] }
-        wanted = main || File.basename(path, ".qnt")
-        missing = "no module is named #{wanted}; #{path} has #{modules.join(', ')}" if modules.any? && !modules.include?(wanted)
-        reasons = [ output.strip, *ir.fetch("errors", []).map { _1["explanation"] }, missing.to_s ].reject(&:empty?)
-        failed "quint compile failed for #{path} at the #{ir.fetch('stage', 'start')} stage\n#{reasons.join("\n")}"
-      end
-    end
-
-    # Each name +main+ imports, so a flat compile whose --step is `and` of
-    # them keeps every definition +main+ imports, not only the ones its own
-    # declarations reach. quint 0.33.0 resolves the names of --step there
-    # and checks no type, so a value, a run, or a def with parameters stands
-    # in it as an action does. An instance adds no name: its definitions
-    # would bring its variables, which a trace of `quint run` lacks when
-    # nothing of +main+ reaches them, and init would leave them unassigned.
-    # An export can name a module by what an import of it calls it, such as
-    # A in `import base as A` and `export A.*`.
-    #
-    # @rbs ir: ir
-    # @rbs main: String?
-    # @rbs return: Array[String]
-    def self.imported_names(ir, main)
-      modules = ir.fetch("modules").to_h { [ _1["name"], _1["declarations"] ] }
-      named = ->(declarations, by) { declarations.select { [ nil, "*", _1["name"] ].include?(by["defName"]) }.map { renamed(_1, by) } }
-      shown = lambda do |name|
-        none = [] #: Array[ir]
-        declarations = modules.fetch(name, none)
-        aliases = declarations.select { _1["kind"] == "import" }.to_h { [ _1["qualifiedName"], _1["protoName"] ] }
-        declarations.flat_map do |declaration|
-          case declaration["kind"]
-          when "def" then [ declaration ]
-          when "export" then named.(shown.(aliases.fetch(declaration["protoName"], declaration["protoName"])), declaration)
-          else [] #: Array[ir]
-          end
-        end
-      end
-      modules.fetch(main).select { _1["kind"] == "import" }.flat_map { named.(shown.(_1["protoName"]), _1) }.map { _1["name"] }
-    end
-
-    # @rbs declaration: ir
-    # @rbs import: ir
-    # @rbs return: ir
-    def self.renamed(declaration, import)
-      import["qualifiedName"] ? declaration.merge("name" => "#{import['qualifiedName']}::#{declaration['name']}") : declaration
-    end
-
     # What a simulation ran: +traces+ is how many traces quint ran, and
     # +violated+, when simulate was asked to violate a definition, how many
     # of them broke it, each of which simulate yielded. Without violate it
@@ -311,187 +213,9 @@ module QuintDriver
       end
     end
 
-    # Every state the model reaches from init in up to +max_steps+ moves,
-    # breadth first and each state once, until one breaks +invariant+. The
-    # moves to the first that does are a shortest path that breaks it, nil
-    # when none does, and the count is of the states reached.
-    #
-    # @rbs model: Model
-    # @rbs rules: Array[Spec::Rule]
-    # @rbs invariant: String
-    # @rbs max_steps: Integer
-    # @rbs return: [Array[move]?, Integer]
-    def self.search(model, rules, invariant, max_steps)
-      start = model.step("init", {})
-      # Each state, by the state, action, and picks of the move that first
-      # reached it.
-      reached = { start => nil } #: Hash[Hash[String, Model::value], [Hash[String, Model::value], String, Hash[String, Model::value]]?]
-      broken = lambda do |state|
-        model.enter(state)
-        !model.value(invariant)
-      end #: ^(Hash[String, Model::value]) -> bool
-      found = start if broken.(start)
-      level = [ start ]
-      max_steps.times do
-        break if found || level.empty?
-
-        level = level.flat_map do |state|
-          model.enter(state)
-          rules.flat_map { model.moves(_1) }.filter_map do |action, picks, after|
-            next if reached.key?(after)
-
-            reached[after] = [ state, action, picks ]
-            after
-          end
-        end
-        found = level.find(&broken)
-      end
-      return [ nil, reached.size ] unless found
-
-      moves = [] #: Array[move]
-      while (from = reached[found])
-        before, action, picks = from
-        moves.unshift([ action, picks, found ])
-        found = before
-      end
-      no_picks = {} #: Hash[String, Model::value]
-      [ [ [ "init", no_picks, start ], *moves ], reached.size ]
-    end
-
-    # Runs `quint verify` and returns the states of Apalache's counterexample
-    # as plain values, or nil when it found none. Apalache writes a folder of
-    # its own, _apalache-out, into the directory it starts in, so quint
-    # starts in +dir+, and the folder goes with it.
-    #
-    # @rbs path: String
-    # @rbs dir: String
-    # @rbs invariant: String
-    # @rbs max_steps: Integer
-    # @rbs main: String?
-    # @rbs step: String
-    # @rbs return: Array[Hash[String, plain]]?
-    def self.apalache(path, dir, invariant:, max_steps:, main:, step:)
-      out = File.join(dir, "apalache.itf.json")
-      arguments = [ "verify", File.expand_path(path), "--invariant", invariant, "--max-steps", max_steps, "--step", step, "--out-itf", out ]
-      arguments += [ "--main", main ] if main
-      output, status = capture(*arguments, chdir: dir)
-      return if status.success?
-      failed "quint verify failed:\n#{output}" unless output.match?(/^error: found a counterexample$/)
-
-      # An ITF state is a record, by the name of each variable.
-      JSON.parse(File.read(out)).fetch("states").map { Trace.decode(_1) } #: Array[Hash[String, plain]]
-    end
-
-    # The moves of the model through +states+, plain values that start at
-    # init. Several moves can reach one state, and the first in the model's
-    # fixed order is as true an account of the step as any.
-    #
-    # @rbs model: Model
-    # @rbs rules: Array[Spec::Rule]
-    # @rbs states: Array[Hash[String, plain]]
-    # @rbs return: Array[move]
-    def self.walk(model, rules, states)
-      no_picks = {} #: Hash[String, Model::value]
-      states.each_with_index.map do |state, index|
-        move = if index.zero?
-                 [ "init", no_picks, model.step("init", {}) ] #: move
-               else
-                 rules.lazy.flat_map { model.moves(_1) }.find { Model.plain(_1[2]) == state }
-               end
-        unless move && Model.plain(move[2]) == state
-          raise Unsupported, "quint: the model does not reach state #{index} of Apalache's counterexample, " \
-                             "#{Agreement.show(state)}; the model and Apalache read the spec differently"
-        end
-
-        model.enter(move[2])
-        move
-      end
-    end
-
-    # Raises ArgumentError when +step+ names no action without parameters, or
-    # +reach+ or +violate+ no predicate. quint finds that out only while it
-    # runs, and its two evaluators each say "Expected boolean" in words of
-    # their own. A name the module does not declare may be one it imports,
-    # which this IR does not hold, so the check it returns reads quint's
-    # output for a name quint did not find either.
-    #
-    # @rbs path: String
-    # @rbs main: String?
-    # @rbs step: String
-    # @rbs reach: String?
-    # @rbs violate: String?
-    # @rbs return: ^(String output) -> void
-    def self.runnable!(path, main:, step:, reach:, violate:)
-      ir = compile(path, main:)
-      declarations = ir.fetch("modules").find { _1["name"] == ir["main"] }.fetch("declarations")
-      kinds = declarations.select { _1["name"] }.to_h { [ _1["name"], kind_of(_1, ir.fetch("types")) ] }
-      wanted = { "step" => [ step, "an action" ], "reach" => [ reach, "a predicate" ], "violate" => [ violate, "a predicate" ] } #: Hash[String, [String?, String]]
-      wanted.each do |argument, (name, kind)|
-        misnamed(argument, name, "#{kinds[name]} of #{ir['main']}", kind, kinds) if kinds.key?(name) && kinds[name] != kind
-      end
-      lambda do |output|
-        unfound = output[/\[QNT404\] Name '(.+)' not found/, 1]
-        Agreement.refuse(without_init(ir["main"])) if unfound == "init"
-        argument, (name, kind) = wanted.find { |_, (wanted_name)| wanted_name == unfound } if unfound
-        misnamed(argument, name, "which #{ir['main']} neither declares nor imports", kind, kinds) if argument
-      end
-    end
-
     # What an argument that names a declaration of +kind+ takes, in words.
     TAKES = { "an action" => "an action without parameters", "a predicate" => "a predicate, a boolean val or def without parameters" }.freeze #: Hash[String, String]
     private_constant :TAKES
-
-    # Raises ArgumentError: +argument+ names +name+, which is +what+, and
-    # takes a declaration of +kind+. +kinds+ holds the kind of each name of
-    # the module, so the message lists the names that fit.
-    #
-    # @rbs argument: String
-    # @rbs name: String?
-    # @rbs what: String
-    # @rbs kind: String
-    # @rbs kinds: Hash[String, String]
-    # @rbs return: bot
-    def self.misnamed(argument, name, what, kind, kinds)
-      such_as = kinds.select { |of_name, of| of == kind && of_name != "init" && !of_name.start_with?("q::") }.keys.sort.join(", ")
-      Agreement.refuse "quint: #{argument} names #{name}, #{what}; #{argument} takes #{TAKES.fetch(kind)}, such as #{such_as}"
-    end
-
-    # Quint's own --init could name another action, but a trace names its
-    # first step after that action, the model and the machine step through
-    # init, and a driver reads init: one name keeps the four alike.
-    #
-    # @rbs main: String
-    # @rbs return: String
-    def self.without_init(main)
-      "quint: #{main} neither declares nor imports an action named init; quint_driver starts every trace " \
-        "and every model at init, so declare `action init = ...` with what starts #{main}"
-    end
-
-    # What a declaration is, as a step, a reach, a violate, or an invariant
-    # has to tell: a variant quint declares as a val, or as a def when it
-    # carries a value. A val and a def without parameters both read as a
-    # value: the keyword changes nothing any of them needs.
-    #
-    # @rbs declaration: ir
-    # @rbs types: Hash[String, ir]
-    # @rbs return: String
-    def self.kind_of(declaration, types)
-      expr = declaration["expr"] || {}
-      lambda = expr["kind"] == "lambda"
-      type = types.dig(declaration["id"].to_s, "type", "kind")
-      case
-      when declaration["kind"] == "var" then "a variable"
-      when declaration["kind"] == "const" then "a constant"
-      when declaration["kind"] != "def" then "a type"
-      when (lambda ? expr["expr"] : expr)["opcode"] == "variant" then "a case of a sum type"
-      when declaration["qualifier"] == "action" then lambda ? "an action with parameters" : "an action"
-      when declaration["qualifier"] == "run" then "a run"
-      when declaration["qualifier"] == "temporal" then "a temporal formula"
-      when lambda then "a def with parameters"
-      when type == "bool" then "a predicate"
-      else "#{type.match?(/\A[aeiou]/) ? 'an' : 'a'} #{type} value"
-      end
-    end
 
     # Writes the trace of the run named +name+, such as
     # `run lendTest = init.then(...)`, and yields its file. +main+ names the
@@ -522,57 +246,8 @@ module QuintDriver
       end
     end
 
-    # The call that writes the same traces again, with the spec named as
-    # raised in names a frame.
-    #
-    # @rbs method: String
-    # @rbs path: String
-    # @rbs *names: String
-    # @rbs **options: (String | Integer)?
-    # @rbs return: String
-    def self.call(method, path, *names, **options)
-      arguments = [ Agreement.relative(File.expand_path(path)), *names ].map(&:inspect)
-      "Quint.#{method}(#{[ *arguments, *options.compact.map { "#{_1}: #{_2.inspect}" } ].join(', ')})"
-    end
-
-    # The trace files go with their directory, so a replay's failure names
-    # its trace by +seed+ and +written_by+, the call that writes it again,
-    # instead of by its path. A check of every path takes no seed.
-    #
-    # @rbs traces: Array[String]
-    # @rbs seed: (String | Integer)?
-    # @rbs written_by: String
-    # @rbs &: (String trace) -> void
-    # @rbs return: Array[String]
-    def self.yield_traces(traces, seed:, written_by:)
-      traces.each do |trace|
-        @written[trace] = { seed:, written_by: }
-        yield trace
-      rescue NamedTrace => failure
-        named = failure #: named
-        name_trace(named, trace)
-        raise
-      ensure
-        @written.delete(trace)
-      end
-    end
     # @rbs self.@written: Hash[String, { seed: (String | Integer)?, written_by: String }]
     @written = {}
-
-    # Names +trace+ on a +failure+ that names none and, while a simulate or
-    # test block is yielding it, the seed and the call that write it again.
-    # It keeps its class and cause, and leaves quint_driver's frames out of its
-    # backtrace, as Agreement.outside says. Trace.replay calls it too, so
-    # a block that rescues a replay's failure reads what the caller of
-    # simulate reads.
-    #
-    # @rbs failure: named
-    # @rbs trace: String
-    # @rbs return: named
-    def self.name_trace(failure, trace)
-      failure.send(:name_trace, trace, **@written[trace].to_h) unless failure.trace
-      Agreement.lead_outside(failure)
-    end
 
     # The Rust evaluator quint 0.33.0 runs under `quint run --backend rust`.
     # Its stdin format is not a documented interface, so the gem reads only
@@ -607,112 +282,439 @@ module QuintDriver
       found if File.executable?(found)
     end
 
-    # What `quint run --mbt` sends the evaluator for this call, or nil when
-    # +step+ is no action of the module or +reach+ or +violate+ no definition
-    # of it, so `quint run` reports it.
-    #
-    # @rbs path: String
-    # @rbs traces: Integer
-    # @rbs max_steps: Integer
-    # @rbs seed: String | Integer
-    # @rbs main: String?
-    # @rbs step: String
-    # @rbs reach: String?
-    # @rbs violate: String?
-    # @rbs return: evaluator_input?
-    def self.evaluator_input(path, traces:, max_steps:, seed:, main:, step:, reach:, violate:)
-      ir = compile(path, main:)
-      declarations = ir.fetch("modules").find { _1["name"] == ir["main"] }&.fetch("declarations") || []
-      table = ir.fetch("table").dup
-      id = table.keys.map(&:to_i).max.to_i
-      # quint parses --init and --step into name nodes with fresh ids, and
-      # the table resolves each id to the action.
-      named = %w[init].push(step).map do |action|
-        definition = declarations.find { _1["kind"] == "def" && _1["qualifier"] == "action" && _1["name"] == action } or return
-        table[(id += 1).to_s] = definition
-        { "id" => id, "kind" => "name", "name" => action }
-      end
-      invariant = if reach || violate
-                    name = reach || violate #: String
-                    table[(id += 1).to_s] = declarations.find { _1["kind"] == "def" && _1["name"] == name } || return
-                    reach ? { id: id + 1, kind: "app", opcode: "not", args: [ { id:, kind: "name", name: } ] } : { id:, kind: "name", name: }
-                  else
-                    { id: id + 1, kind: "bool", value: true }
-                  end
-      number = Integer(seed.to_s, exception: false) or failed "quint: the seed #{seed.inspect} is not an integer"
-      { parsed: { modules: ir["modules"], table:, main: ir["main"], init: named[0], step: named[1],
-                  invariants: [ invariant ], witnesses: [] },
-        source: path, nruns: traces, nsteps: max_steps, ntraces: traces, nthreads: [ traces, Etc.nprocessors ].min,
-        seed: number, mbt: true, verbosity: 0 }
-    end
+    class << self
+      private
 
-    # Writes each trace the evaluator returns as quint would: trace_0.itf.json
-    # onwards, in the order it returns them.
-    #
-    # @rbs evaluator: String
-    # @rbs input: evaluator_input
-    # @rbs dir: String
-    # @rbs return: void
-    def self.write_traces(evaluator, input, dir)
-      output, errors, status = begin
-        Open3.capture3(evaluator, "simulate-from-stdin", stdin_data: JSON.generate(input))
+      # The text of +path+ and of each file it imports, directly or through
+      # another, by path. Quint resolves `from "name"` against the directory of
+      # the file that writes it, and adds .qnt to the name, also to one that
+      # ends in .qnt, so `from "start.qnt"` reads start.qnt.qnt. A name in
+      # a comment reads as an import too, which costs only a file read.
+      #
+      # @rbs path: String
+      # @rbs read: Hash[String, String]
+      # @rbs return: Hash[String, String]
+      def sources(path, read = {})
+        path = File.expand_path(path)
+        return read if read.key?(path) || !File.file?(path)
+
+        read[path] = File.read(path)
+        read[path].scan(/\bfrom\s+"([^"]+)"/) do |(name)|
+          sources(File.join(File.dirname(path), "#{name}.qnt"), read)
+        end
+        read
+      end
+
+      # @rbs path: String
+      # @rbs main: String?
+      # @rbs flat: bool
+      # @rbs return: ir
+      def compile_now(path, main, flat)
+        Dir.mktmpdir("quint") do |dir|
+          # Into a file: through a pipe, quint exits before its 64 KB of JSON is
+          # out. With --out, quint writes the modules as the file has them; on
+          # stdout it prints the main module flattened. The shell makes that file
+          # before quint runs, so a flat compile that fails leaves it empty.
+          out = File.join(dir, "ir.json")
+          words = [ "compile", "--target", "json", path, *([ "--main", main ] if main), "--init", "true" ] #: Array[String]
+          output, status = if flat
+                             capture(*words, "--step", "and(true, #{imported_names(compile(path, main:), main).join(', ')})", stdout: out)
+                           else
+                             capture(*words, "--step", "true", "--out", out)
+                           end
+          ir = begin
+            File.size?(out) ? JSON.parse(File.read(out), freeze: true) : {} #: ir
+          rescue JSON::ParserError
+            # A flat compile that fails to flatten prints the module text
+            # instead, and its error with the stack of quint's own code.
+            output = "#{output.gsub(/^ +at .*\n?/, '').rstrip}\nquint flattens every module of the file, so the module that lacks the name may be another one"
+            { "stage" => "flattening" }
+          end
+          return ir if status.success? && ir.key?("modules")
+
+          # With --out, quint writes its errors into the file and prints nothing;
+          # a missing spec leaves no error at all, only the stage it stopped at,
+          # and a missing module only the modules the file has. quint lists them
+          # in an order an edit to one module can change; it numbers a module
+          # after the text it parses, so its id gives the order of the file.
+          modules = ir.fetch("modules", []).sort_by { _1["id"] }.map { _1["name"] }
+          wanted = main || File.basename(path, ".qnt")
+          missing = "no module is named #{wanted}; #{path} has #{modules.join(', ')}" if modules.any? && !modules.include?(wanted)
+          reasons = [ output.strip, *ir.fetch("errors", []).map { _1["explanation"] }, missing.to_s ].reject(&:empty?)
+          failed "quint compile failed for #{path} at the #{ir.fetch('stage', 'start')} stage\n#{reasons.join("\n")}"
+        end
+      end
+
+      # Each name +main+ imports, so a flat compile whose --step is `and` of
+      # them keeps every definition +main+ imports, not only the ones its own
+      # declarations reach. quint 0.33.0 resolves the names of --step there
+      # and checks no type, so a value, a run, or a def with parameters stands
+      # in it as an action does. An instance adds no name: its definitions
+      # would bring its variables, which a trace of `quint run` lacks when
+      # nothing of +main+ reaches them, and init would leave them unassigned.
+      # An export can name a module by what an import of it calls it, such as
+      # A in `import base as A` and `export A.*`.
+      #
+      # @rbs ir: ir
+      # @rbs main: String?
+      # @rbs return: Array[String]
+      def imported_names(ir, main)
+        modules = ir.fetch("modules").to_h { [ _1["name"], _1["declarations"] ] }
+        named = ->(declarations, by) { declarations.select { [ nil, "*", _1["name"] ].include?(by["defName"]) }.map { renamed(_1, by) } }
+        shown = lambda do |name|
+          none = [] #: Array[ir]
+          declarations = modules.fetch(name, none)
+          aliases = declarations.select { _1["kind"] == "import" }.to_h { [ _1["qualifiedName"], _1["protoName"] ] }
+          declarations.flat_map do |declaration|
+            case declaration["kind"]
+            when "def" then [ declaration ]
+            when "export" then named.(shown.(aliases.fetch(declaration["protoName"], declaration["protoName"])), declaration)
+            else [] #: Array[ir]
+            end
+          end
+        end
+        modules.fetch(main).select { _1["kind"] == "import" }.flat_map { named.(shown.(_1["protoName"]), _1) }.map { _1["name"] }
+      end
+
+      # @rbs declaration: ir
+      # @rbs import: ir
+      # @rbs return: ir
+      def renamed(declaration, import)
+        import["qualifiedName"] ? declaration.merge("name" => "#{import['qualifiedName']}::#{declaration['name']}") : declaration
+      end
+
+      # Every state the model reaches from init in up to +max_steps+ moves,
+      # breadth first and each state once, until one breaks +invariant+. The
+      # moves to the first that does are a shortest path that breaks it, nil
+      # when none does, and the count is of the states reached.
+      #
+      # @rbs model: Model
+      # @rbs rules: Array[Spec::Rule]
+      # @rbs invariant: String
+      # @rbs max_steps: Integer
+      # @rbs return: [Array[move]?, Integer]
+      def search(model, rules, invariant, max_steps)
+        start = model.step("init", {})
+        # Each state, by the state, action, and picks of the move that first
+        # reached it.
+        reached = { start => nil } #: Hash[Hash[String, Model::value], [Hash[String, Model::value], String, Hash[String, Model::value]]?]
+        broken = lambda do |state|
+          model.enter(state)
+          !model.value(invariant)
+        end #: ^(Hash[String, Model::value]) -> bool
+        found = start if broken.(start)
+        level = [ start ]
+        max_steps.times do
+          break if found || level.empty?
+
+          level = level.flat_map do |state|
+            model.enter(state)
+            rules.flat_map { model.moves(_1) }.filter_map do |action, picks, after|
+              next if reached.key?(after)
+
+              reached[after] = [ state, action, picks ]
+              after
+            end
+          end
+          found = level.find(&broken)
+        end
+        return [ nil, reached.size ] unless found
+
+        moves = [] #: Array[move]
+        while (from = reached[found])
+          before, action, picks = from
+          moves.unshift([ action, picks, found ])
+          found = before
+        end
+        no_picks = {} #: Hash[String, Model::value]
+        [ [ [ "init", no_picks, start ], *moves ], reached.size ]
+      end
+
+      # Runs `quint verify` and returns the states of Apalache's counterexample
+      # as plain values, or nil when it found none. Apalache writes a folder of
+      # its own, _apalache-out, into the directory it starts in, so quint
+      # starts in +dir+, and the folder goes with it.
+      #
+      # @rbs path: String
+      # @rbs dir: String
+      # @rbs invariant: String
+      # @rbs max_steps: Integer
+      # @rbs main: String?
+      # @rbs step: String
+      # @rbs return: Array[Hash[String, plain]]?
+      def apalache(path, dir, invariant:, max_steps:, main:, step:)
+        out = File.join(dir, "apalache.itf.json")
+        arguments = [ "verify", File.expand_path(path), "--invariant", invariant, "--max-steps", max_steps, "--step", step, "--out-itf", out ]
+        arguments += [ "--main", main ] if main
+        output, status = capture(*arguments, chdir: dir)
+        return if status.success?
+        failed "quint verify failed:\n#{output}" unless output.match?(/^error: found a counterexample$/)
+
+        # An ITF state is a record, by the name of each variable.
+        JSON.parse(File.read(out)).fetch("states").map { Trace.decode(_1) } #: Array[Hash[String, plain]]
+      end
+
+      # The moves of the model through +states+, plain values that start at
+      # init. Several moves can reach one state, and the first in the model's
+      # fixed order is as true an account of the step as any.
+      #
+      # @rbs model: Model
+      # @rbs rules: Array[Spec::Rule]
+      # @rbs states: Array[Hash[String, plain]]
+      # @rbs return: Array[move]
+      def walk(model, rules, states)
+        no_picks = {} #: Hash[String, Model::value]
+        states.each_with_index.map do |state, index|
+          move = if index.zero?
+                   [ "init", no_picks, model.step("init", {}) ] #: move
+                 else
+                   rules.lazy.flat_map { model.moves(_1) }.find { Model.plain(_1[2]) == state }
+                 end
+          unless move && Model.plain(move[2]) == state
+            raise Unsupported, "quint: the model does not reach state #{index} of Apalache's counterexample, " \
+                               "#{Agreement.show(state)}; the model and Apalache read the spec differently"
+          end
+
+          model.enter(move[2])
+          move
+        end
+      end
+
+      # Raises ArgumentError when +step+ names no action without parameters, or
+      # +reach+ or +violate+ no predicate. quint finds that out only while it
+      # runs, and its two evaluators each say "Expected boolean" in words of
+      # their own. A name the module does not declare may be one it imports,
+      # which this IR does not hold, so the check it returns reads quint's
+      # output for a name quint did not find either.
+      #
+      # @rbs path: String
+      # @rbs main: String?
+      # @rbs step: String
+      # @rbs reach: String?
+      # @rbs violate: String?
+      # @rbs return: ^(String output) -> void
+      def runnable!(path, main:, step:, reach:, violate:)
+        ir = compile(path, main:)
+        declarations = ir.fetch("modules").find { _1["name"] == ir["main"] }.fetch("declarations")
+        kinds = declarations.select { _1["name"] }.to_h { [ _1["name"], kind_of(_1, ir.fetch("types")) ] }
+        wanted = { "step" => [ step, "an action" ], "reach" => [ reach, "a predicate" ], "violate" => [ violate, "a predicate" ] } #: Hash[String, [String?, String]]
+        wanted.each do |argument, (name, kind)|
+          misnamed(argument, name, "#{kinds[name]} of #{ir['main']}", kind, kinds) if kinds.key?(name) && kinds[name] != kind
+        end
+        lambda do |output|
+          unfound = output[/\[QNT404\] Name '(.+)' not found/, 1]
+          Agreement.refuse(without_init(ir["main"])) if unfound == "init"
+          argument, (name, kind) = wanted.find { |_, (wanted_name)| wanted_name == unfound } if unfound
+          misnamed(argument, name, "which #{ir['main']} neither declares nor imports", kind, kinds) if argument
+        end
+      end
+
+      # Raises ArgumentError: +argument+ names +name+, which is +what+, and
+      # takes a declaration of +kind+. +kinds+ holds the kind of each name of
+      # the module, so the message lists the names that fit.
+      #
+      # @rbs argument: String
+      # @rbs name: String?
+      # @rbs what: String
+      # @rbs kind: String
+      # @rbs kinds: Hash[String, String]
+      # @rbs return: bot
+      def misnamed(argument, name, what, kind, kinds)
+        such_as = kinds.select { |of_name, of| of == kind && of_name != "init" && !of_name.start_with?("q::") }.keys.sort.join(", ")
+        Agreement.refuse "quint: #{argument} names #{name}, #{what}; #{argument} takes #{TAKES.fetch(kind)}, such as #{such_as}"
+      end
+
+      # Quint's own --init could name another action, but a trace names its
+      # first step after that action, the model and the machine step through
+      # init, and a driver reads init: one name keeps the four alike.
+      #
+      # @rbs main: String
+      # @rbs return: String
+      def without_init(main)
+        "quint: #{main} neither declares nor imports an action named init; quint_driver starts every trace " \
+          "and every model at init, so declare `action init = ...` with what starts #{main}"
+      end
+
+      # What a declaration is, as a step, a reach, a violate, or an invariant
+      # has to tell: a variant quint declares as a val, or as a def when it
+      # carries a value. A val and a def without parameters both read as a
+      # value: the keyword changes nothing any of them needs.
+      #
+      # @rbs declaration: ir
+      # @rbs types: Hash[String, ir]
+      # @rbs return: String
+      def kind_of(declaration, types)
+        expr = declaration["expr"] || {}
+        lambda = expr["kind"] == "lambda"
+        type = types.dig(declaration["id"].to_s, "type", "kind")
+        case
+        when declaration["kind"] == "var" then "a variable"
+        when declaration["kind"] == "const" then "a constant"
+        when declaration["kind"] != "def" then "a type"
+        when (lambda ? expr["expr"] : expr)["opcode"] == "variant" then "a case of a sum type"
+        when declaration["qualifier"] == "action" then lambda ? "an action with parameters" : "an action"
+        when declaration["qualifier"] == "run" then "a run"
+        when declaration["qualifier"] == "temporal" then "a temporal formula"
+        when lambda then "a def with parameters"
+        when type == "bool" then "a predicate"
+        else "#{type.match?(/\A[aeiou]/) ? 'an' : 'a'} #{type} value"
+        end
+      end
+
+      # The call that writes the same traces again, with the spec named as
+      # raised in names a frame.
+      #
+      # @rbs method: String
+      # @rbs path: String
+      # @rbs *names: String
+      # @rbs **options: (String | Integer)?
+      # @rbs return: String
+      def call(method, path, *names, **options)
+        arguments = [ Agreement.relative(File.expand_path(path)), *names ].map(&:inspect)
+        "Quint.#{method}(#{[ *arguments, *options.compact.map { "#{_1}: #{_2.inspect}" } ].join(', ')})"
+      end
+
+      # The trace files go with their directory, so a replay's failure names
+      # its trace by +seed+ and +written_by+, the call that writes it again,
+      # instead of by its path. A check of every path takes no seed.
+      #
+      # @rbs traces: Array[String]
+      # @rbs seed: (String | Integer)?
+      # @rbs written_by: String
+      # @rbs &: (String trace) -> void
+      # @rbs return: Array[String]
+      def yield_traces(traces, seed:, written_by:)
+        traces.each do |trace|
+          @written[trace] = { seed:, written_by: }
+          yield trace
+        rescue NamedTrace => failure
+          named = failure #: named
+          name_trace(named, trace)
+          raise
+        ensure
+          @written.delete(trace)
+        end
+      end
+
+      # Names +trace+ on a +failure+ that names none and, while a simulate or
+      # test block is yielding it, the seed and the call that write it again.
+      # It keeps its class and cause, and leaves quint_driver's frames out of its
+      # backtrace, as Agreement.outside says. Trace.replay calls it too, so
+      # a block that rescues a replay's failure reads what the caller of
+      # simulate reads.
+      #
+      # @rbs failure: named
+      # @rbs trace: String
+      # @rbs return: named
+      def name_trace(failure, trace)
+        failure.send(:name_trace, trace, **@written[trace].to_h) unless failure.trace
+        Agreement.lead_outside(failure)
+      end
+
+      # What `quint run --mbt` sends the evaluator for this call, or nil when
+      # +step+ is no action of the module or +reach+ or +violate+ no definition
+      # of it, so `quint run` reports it.
+      #
+      # @rbs path: String
+      # @rbs traces: Integer
+      # @rbs max_steps: Integer
+      # @rbs seed: String | Integer
+      # @rbs main: String?
+      # @rbs step: String
+      # @rbs reach: String?
+      # @rbs violate: String?
+      # @rbs return: evaluator_input?
+      def evaluator_input(path, traces:, max_steps:, seed:, main:, step:, reach:, violate:)
+        ir = compile(path, main:)
+        declarations = ir.fetch("modules").find { _1["name"] == ir["main"] }&.fetch("declarations") || []
+        table = ir.fetch("table").dup
+        id = table.keys.map(&:to_i).max.to_i
+        # quint parses --init and --step into name nodes with fresh ids, and
+        # the table resolves each id to the action.
+        named = %w[init].push(step).map do |action|
+          definition = declarations.find { _1["kind"] == "def" && _1["qualifier"] == "action" && _1["name"] == action } or return
+          table[(id += 1).to_s] = definition
+          { "id" => id, "kind" => "name", "name" => action }
+        end
+        invariant = if reach || violate
+                      name = reach || violate #: String
+                      table[(id += 1).to_s] = declarations.find { _1["kind"] == "def" && _1["name"] == name } || return
+                      reach ? { id: id + 1, kind: "app", opcode: "not", args: [ { id:, kind: "name", name: } ] } : { id:, kind: "name", name: }
+                    else
+                      { id: id + 1, kind: "bool", value: true }
+                    end
+        number = Integer(seed.to_s, exception: false) or failed "quint: the seed #{seed.inspect} is not an integer"
+        { parsed: { modules: ir["modules"], table:, main: ir["main"], init: named[0], step: named[1],
+                    invariants: [ invariant ], witnesses: [] },
+          source: path, nruns: traces, nsteps: max_steps, ntraces: traces, nthreads: [ traces, Etc.nprocessors ].min,
+          seed: number, mbt: true, verbosity: 0 }
+      end
+
+      # Writes each trace the evaluator returns as quint would: trace_0.itf.json
+      # onwards, in the order it returns them.
+      #
+      # @rbs evaluator: String
+      # @rbs input: evaluator_input
+      # @rbs dir: String
+      # @rbs return: void
+      def write_traces(evaluator, input, dir)
+        output, errors, status = begin
+          Open3.capture3(evaluator, "simulate-from-stdin", stdin_data: JSON.generate(input))
+        rescue SystemCallError => error
+          failed "quint: cannot run the Rust evaluator #{evaluator}; set QUINT_EVALUATOR to it, or to an empty string to simulate through `quint run` (#{error.message})"
+        end
+        failed "quint: the Rust evaluator #{evaluator} failed:\n#{errors}" unless status.success?
+
+        result = begin
+          JSON.parse(output.lines.reverse.find { _1.start_with?("{") }.to_s)
+        rescue JSON::ParserError
+        end
+        unless result.is_a?(Hash) && result["bestTraces"].is_a?(Array) && result["bestTraces"].all? { _1["states"].is_a?(Hash) }
+          failed "quint: the Rust evaluator #{evaluator} answered in a format quint_driver does not read; " \
+                             "it reads the #{EVALUATOR_VERSION} evaluator quint 0.33.0 runs. Set QUINT_EVALUATOR to that " \
+                             "evaluator, or to an empty string to simulate through `quint run`"
+        end
+        # A violation is only possible when simulate asks to reach or to
+        # violate a definition.
+        unless %w[ok violation].include?(result["status"])
+          failed "quint run failed:\n#{result.fetch('errors', []).map { "Error [#{_1['code']}]: #{_1['message']}" }.join("\n")}"
+        end
+
+        result["bestTraces"].each_with_index { |trace, index| File.write(File.join(dir, "trace_#{index}.itf.json"), JSON.generate(trace["states"])) }
+      end
+
+      # QUINT is a shell command, such as `npx --yes ...`, so the line runs
+      # through a shell, and each word after it is quoted: an app's folder can
+      # have a space in its name. +stdout+ is a file quint's output goes into,
+      # and +chdir+ the directory quint starts in.
+      #
+      # The words are strings and numbers, such as --max-steps 20. Shellwords
+      # turns each into a string itself, which its RBS does not allow for, so
+      # they are made strings here first.
+      #
+      # @rbs *words: String | Integer
+      # @rbs stdout: String?
+      # @rbs chdir: String
+      # @rbs return: [String, Process::Status]
+      def capture(*words, stdout: nil, chdir: Dir.pwd)
+        line = "#{command} #{Shellwords.join(words.map(&:to_s))}#{" > #{Shellwords.escape(stdout)}" if stdout}"
+        output, status = Open3.capture2e(line, chdir:)
+        # Only npm prefixes its lines with "npm error", so these mean npx did
+        # not get as far as running quint.
+        fetch = output[/^npm (?:error|ERR!) code .*/] if !status.success? && !ENV.key?("QUINT")
+        failed "quint: QUINT is unset, and `#{command}` could not fetch quint (#{fetch}); install quint and set QUINT to its command" if fetch
+
+        [ output, status ]
       rescue SystemCallError => error
-        failed "quint: cannot run the Rust evaluator #{evaluator}; set QUINT_EVALUATOR to it, or to an empty string to simulate through `quint run` (#{error.message})"
-      end
-      failed "quint: the Rust evaluator #{evaluator} failed:\n#{errors}" unless status.success?
-
-      result = begin
-        JSON.parse(output.lines.reverse.find { _1.start_with?("{") }.to_s)
-      rescue JSON::ParserError
-      end
-      unless result.is_a?(Hash) && result["bestTraces"].is_a?(Array) && result["bestTraces"].all? { _1["states"].is_a?(Hash) }
-        failed "quint: the Rust evaluator #{evaluator} answered in a format quint_driver does not read; " \
-                           "it reads the #{EVALUATOR_VERSION} evaluator quint 0.33.0 runs. Set QUINT_EVALUATOR to that " \
-                           "evaluator, or to an empty string to simulate through `quint run`"
-      end
-      # A violation is only possible when simulate asks to reach or to
-      # violate a definition.
-      unless %w[ok violation].include?(result["status"])
-        failed "quint run failed:\n#{result.fetch('errors', []).map { "Error [#{_1['code']}]: #{_1['message']}" }.join("\n")}"
+        failed "quint: cannot run `#{command}`; set QUINT to the quint command (#{error.message})"
       end
 
-      result["bestTraces"].each_with_index { |trace, index| File.write(File.join(dir, "trace_#{index}.itf.json"), JSON.generate(trace["states"])) }
+      # A failure of quint's, raised from the caller's line: the spec is the
+      # caller's, so its frame leads, as a refused argument's does.
+      #
+      # @rbs message: String
+      # @rbs return: bot
+      def failed(message) = Agreement.refuse(message, QuintFailed)
     end
-
-    # QUINT is a shell command, such as `npx --yes ...`, so the line runs
-    # through a shell, and each word after it is quoted: an app's folder can
-    # have a space in its name. +stdout+ is a file quint's output goes into,
-    # and +chdir+ the directory quint starts in.
-    #
-    # The words are strings and numbers, such as --max-steps 20. Shellwords
-    # turns each into a string itself, which its RBS does not allow for, so
-    # they are made strings here first.
-    #
-    # @rbs *words: String | Integer
-    # @rbs stdout: String?
-    # @rbs chdir: String
-    # @rbs return: [String, Process::Status]
-    def self.capture(*words, stdout: nil, chdir: Dir.pwd)
-      line = "#{command} #{Shellwords.join(words.map(&:to_s))}#{" > #{Shellwords.escape(stdout)}" if stdout}"
-      output, status = Open3.capture2e(line, chdir:)
-      # Only npm prefixes its lines with "npm error", so these mean npx did
-      # not get as far as running quint.
-      fetch = output[/^npm (?:error|ERR!) code .*/] if !status.success? && !ENV.key?("QUINT")
-      failed "quint: QUINT is unset, and `#{command}` could not fetch quint (#{fetch}); install quint and set QUINT to its command" if fetch
-
-      [ output, status ]
-    rescue SystemCallError => error
-      failed "quint: cannot run `#{command}`; set QUINT to the quint command (#{error.message})"
-    end
-
-    # A failure of quint's, raised from the caller's line: the spec is the
-    # caller's, so its frame leads, as a refused argument's does.
-    #
-    # @rbs message: String
-    # @rbs return: bot
-    def self.failed(message) = Agreement.refuse(message, QuintFailed)
-
-    private_class_method :apalache, :call, :capture, :compile_now, :evaluator_input, :failed, :imported_names, :kind_of, :misnamed, :name_trace, :renamed,
-                         :runnable!, :search, :sources, :walk, :without_init, :write_traces, :yield_traces
   end
 end
