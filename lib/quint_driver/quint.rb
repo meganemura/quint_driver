@@ -39,8 +39,10 @@ module QuintDriver
     # @rbs flat: bool
     # @rbs return: ir
     def self.compile(path, main: nil, flat: false)
-      key = [ command, File.expand_path(path), (main if flat) ]
       wanted = main || File.basename(path, ".qnt")
+      # A flat compile names its module, so its key never meets the key of the
+      # compile it starts from, whose lock it would wait on while it holds it.
+      key = [ command, File.expand_path(path), (wanted if flat) ]
       @locking.synchronize { @locks[key] ||= Mutex.new }.synchronize do
         sources = sources(path) if File.file?(path)
         cached_sources, ir = @compiled[key]
@@ -48,7 +50,7 @@ module QuintDriver
           return ir["main"] == wanted ? ir : ir.merge("main" => wanted).freeze
         end
 
-        ir = compile_now(path, main, flat)
+        ir = compile_now(path, flat ? wanted : main, flat)
         @compiled[key] = [ sources, ir ] if sources
         ir
       end

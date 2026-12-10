@@ -444,6 +444,26 @@ class QuintTest < Minitest::Test
     end
   end
 
+  def test_a_flat_compile_without_main_flattens_the_module_named_after_the_file
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "outer.qnt")
+      File.write(path, "module base {\n  var shared: int\n  action init = shared' = 0\n}\n\n" \
+                       "module outer {\n  import base.*\n  action step = shared' = shared + 1\n}\n")
+
+      flat = QuintDriver::Quint.compile(path, flat: true)
+      names = flat.fetch("modules").find { _1["name"] == "outer" }.fetch("declarations").map { _1["name"] }
+      assert_includes names, "shared", "a flat module holds what it imports"
+      assert_equal QuintDriver::Quint.compile(path, main: "outer", flat: true), flat
+
+      # After a compile that is not flat, the flat one is not that compile again.
+      again = File.join(dir, "again", "outer.qnt")
+      FileUtils.mkdir_p(File.dirname(again))
+      FileUtils.cp(path, again)
+      QuintDriver::Quint.compile(again)
+      assert_equal flat, QuintDriver::Quint.compile(again, flat: true)
+    end
+  end
+
   def test_traces_through_quint_run_come_in_the_order_quint_numbers_them
     names = with_env("QUINT_EVALUATOR" => "") do
       [].tap { |list| QuintDriver::Quint.simulate(LoansDriver::SPEC, traces: 12, max_steps: 2, seed: "1") { list << File.basename(_1) } }
