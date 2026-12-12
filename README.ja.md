@@ -1,7 +1,8 @@
 # quint_driver
 
 quint_driver は、Ruby のコードを [Quint](https://github.com/quint-co/quint) の仕様に照らしてテストします。
-仕様は各コマンドが何をすべきかを決め、quint_driver は同じコマンドをコードで動かして、1 手ごとに両者を比べます。
+各コマンドに期待する動作を仕様に記述します。
+quint_driver は Ruby の実装で同じコマンドを実行し、1 ステップごとに結果を仕様と照合します。
 
 ## Rails アプリでのクイックスタート
 
