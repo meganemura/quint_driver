@@ -6,7 +6,7 @@ class Parcel < ApplicationRecord
   validates :label, presence: true, uniqueness: true
 
   scope :waiting, -> { where(compartment_id: nil, collected_at: nil) }
-  scope :assigned, -> { where.not(compartment_id: nil) }
+  scope :assigned, -> { where.associated(:compartment) }
 
   def waiting? = compartment_id.nil? && collected_at.nil?
 
@@ -16,10 +16,15 @@ class Parcel < ApplicationRecord
     LockerApi.register(compartment.number, pickup_code)
   end
 
+  def compartment_number!
+    assigned = compartment or raise ActiveRecord::RecordNotFound, "Parcel #{id} has no compartment"
+    assigned.number
+  end
+
   # Hands the parcel to its receiver: the compartment is free again, and the
   # code no longer opens the door.
   def hand_over!
-    number = compartment.number
+    number = compartment_number!
     update!(compartment: nil, collected_at: Time.current)
     LockerApi.revoke(number)
   end

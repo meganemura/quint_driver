@@ -25,6 +25,25 @@ RSpec.describe "Parcels" do
     expect(LockerApi).to have_received(:revoke).with(4)
   end
 
+  it "refuses a release when the compartment is missing or the parcel is waiting" do
+    [ create(:parcel, compartment_id: 999_999), create(:parcel) ].each do |parcel|
+      post parcel_release_path(parcel)
+
+      expect(response).to have_http_status(:not_found)
+      expect(parcel.reload.collected_at).to be_nil
+    end
+    expect(LockerApi).not_to have_received(:revoke)
+  end
+
+  it "offers no action for a parcel whose compartment is missing" do
+    create(:parcel, compartment_id: 999_999)
+
+    get parcels_path
+
+    expect(response.body).to include("Compartment missing")
+    expect(response.body).not_to include("Assign", "Withdraw", "Collected")
+  end
+
   it "assigns the parcels of a manifest in the background" do
     create(:compartment, number: 1)
     create(:parcel, label: "DP-1")

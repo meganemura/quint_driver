@@ -2,7 +2,7 @@
 class ReleasesController < ApplicationController
   def create
     parcel = Parcel.assigned.find(params[:parcel_id])
-    number = parcel.compartment.number
+    number = parcel.compartment_number!
 
     Parcel.transaction do
       parcel.hand_over!

@@ -8,6 +8,8 @@
       <% if parcel.compartment %>
         <td>compartment <%= parcel.compartment.number %></td>
         <td><%= button_to "Collected", parcel_release_path(parcel) %></td>
+      <% elsif parcel.compartment_id %>
+        <td colspan="2">Compartment missing</td>
       <% elsif parcel.collected_at %>
         <td colspan="2">collected <%= time_ago_in_words(parcel.collected_at) %> ago</td>
       <% else %>
