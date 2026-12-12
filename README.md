@@ -374,4 +374,6 @@ ln -s "$(bundle info --path quint_driver)/skills/quint_driver" .agents/skills/qu
 
 MIT
 
+---
+
 [Japanese](README.ja.md)
