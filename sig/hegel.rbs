@@ -1,0 +1,6 @@
+# The machine factory returns this class. Trace replay can load the
+# signatures without hegeltest, which supplies its methods when present.
+module Hegel
+  class StateMachine
+  end
+end

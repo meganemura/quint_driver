@@ -61,6 +61,10 @@ jobs:
           bundler-cache: true
       - run: bundle exec rbs-inline --output=sig/generated lib
       - run: git add --intent-to-add sig && git diff --exit-code sig
+      - name: Validate the signatures without development stubs
+        run: |
+          bundle exec rbs -r quint_driver validate
+          bundle exec rbs -r quint_driver -r hegeltest validate
       - name: Check the types
         run: bundle exec steep check
       # A file Steep cannot type check at all gets no diagnostic, so `steep
