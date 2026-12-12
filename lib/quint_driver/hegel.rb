@@ -17,8 +17,9 @@ module QuintDriver
   #   end
 
   # Hegel's own file, which holds the method, is where its frames are.
-  hegel = Hegel::Stateful.method(:run).source_location #: [String, Integer]
-  Agreement.hide(File.dirname(hegel.first))
+  if (hegel = Hegel::Stateful.method(:run).source_location)
+    Agreement.hide(File.dirname(hegel.first))
+  end
 
   # A Hegel::StateMachine for +spec+'s +step+ action. Hegel picks each move,
   # the model takes it, the driver runs the same command on the system, and

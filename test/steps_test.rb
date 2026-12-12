@@ -73,4 +73,16 @@ class StepsTest < Minitest::Test
 
     assert_equal [ [ "init", {} ], [ "put", { "at" => Set[1, 2], "by" => { "x" => [ -3, true, nil ] }, "s" => 'a "b" ,}' } ] ], steps
   end
+
+  def test_a_printed_string_round_trips_non_ascii_text_and_escaped_quotes
+    steps = [ [ "put", { "本" => "棚 \"📘\" \\n" } ] ]
+    printed = QuintDriver.const_get(:Agreement).ran(steps)
+    assert_equal steps, QuintDriver.const_get(:Steps).parse(printed)
+  end
+
+  def test_incomplete_picks_at_the_end_are_argument_errors
+    [ 'borrow {"b" =>', 'borrow {"b" => "b1', 'borrow {"b" => "b1' + "\\" ].each do |text|
+      assert_raises(ArgumentError) { QuintDriver.replay_steps(LoansDriver.spec, LoansDriver.new, text) }
+    end
+  end
 end

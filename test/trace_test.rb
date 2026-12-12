@@ -235,6 +235,36 @@ class TraceTest < Minitest::Test
     assert_equal [ "lib/desk.rb:3:in 'Desk#holder'" ], error.backtrace, "the error's own backtrace, though it has no Locations"
   end
 
+  def test_a_step_error_without_a_backtrace_still_reports_the_cause
+    failure = RuntimeError.new("no state")
+    def failure.backtrace = nil
+    def failure.backtrace_locations = nil
+    driver = Class.new(LoansDriver) { define_method(:state) { raise failure } }
+    error = assert_raises(QuintDriver::StepRaised) { replay(driver.new) }
+
+    assert_same failure, error.cause
+    assert_equal "quint: at step 0 `init` {}, the step raised RuntimeError: no state\nsteps:\n", error.message.lines.first(2).join
+  end
+
+  def test_a_frame_without_a_path_leaves_the_next_project_frame_visible
+    missing = caller_locations(0, 1).first
+    def missing.path = nil
+    project = caller_locations(0, 1).first
+    failure = RuntimeError.new("no state")
+    failure.define_singleton_method(:backtrace_locations) { [ missing, project ] }
+    driver = Class.new(LoansDriver) { define_method(:state) { raise failure } }
+    error = assert_raises(QuintDriver::StepRaised) { replay(driver.new) }
+
+    assert_match(/raised in: test\/trace_test.rb:#{project.lineno}:/, error.message)
+  end
+
+  def test_observe_is_checked_first_when_both_options_need_a_spec
+    error = assert_raises(ArgumentError) do
+      QuintDriver::Trace.replay("unread.itf.json", LoansDriver.new, observe: [:two_on_loan], invariants: [:one_book_each])
+    end
+    assert_equal "quint: observe needs spec:, the Spec that evaluates two_on_loan", error.message
+  end
+
   def test_an_error_the_driver_raises_reporting_its_state_names_the_step_it_followed
     stateless = Class.new(LoansDriver) { def state = raise("no state yet") }
     line = __LINE__ - 1

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `replay_steps` reads the printable Unicode strings a failure prints, including escaped quotes and backslashes. An unterminated string raises `ArgumentError` like other malformed picks.
+- A driver error with no backtrace or a frame without a path still reports the failing step. The Hegel adapter also loads when the runner has no Ruby source location.
 - The RBS manifest loads Prism signatures. The optional Hegel adapter can be type-checked alongside the core API without installing hegeltest.
 - `Quint.compile(path, flat: true)` without `main:` flattens the module named after the file, as `Spec.new` does. It raised `ThreadError` (a recursive lock) in a process that had not compiled the file yet, and returned the compile that is not flat in one that had.
 - The signatures the gem ships declare as private the 55 module methods of `Trace`, `Quint`, `Targets` and `Draft` that the code makes private, and `Model.new`. They were public there, so Steep let a caller use a method that raises `NoMethodError`, and a reader of `sig/` saw entry points that do not exist. The methods moved into `class << self` with `private`, which rbs-inline reads; `private_class_method :name` it does not.

@@ -226,8 +226,8 @@ module QuintDriver
     # own, such as one raised with a backtrace of strings, names none.
     #
     # @rbs error: Exception
-    # @rbs return: String?
-    def self.raised_in: (Exception error) -> String?
+    # @rbs return: String
+    def self.raised_in: (Exception error) -> String
 
     # A path as the project names it, as RSpec prints one, when it is under
     # the directory the run started in. That is the directory when the gem

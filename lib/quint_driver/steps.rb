@@ -175,15 +175,17 @@ module QuintDriver
         def string
           finish = @at + 1
           finish += @text[finish] == "\\" ? 2 : 1 until @text[finish] == '"' || finish >= @text.size
-          literal = @text[@at..finish] #: String
+          literal = @text[@at..finish] if finish < @text.size
+          raise ArgumentError, "unterminated dumped string" unless literal
+
           @at = finish + 1
-          literal.undump
+          # inspect leaves printable Unicode intact, but undump takes ASCII.
+          literal.gsub(/[^[:ascii:]]/) { format("\\u{%x}", _1.ord) }.undump
         end
 
         # @rbs return: bool | Integer | nil
         def word
-          # @at is never past the end, so the rest is a string, empty at the end.
-          rest = @text[@at..] #: String
+          rest = @text[@at..] || ""
           token = rest[/\A[^,\]\}\s]+/] or raise ArgumentError, "quint: replay_steps cannot read `#{rest}`"
           @at += token.size
           case token

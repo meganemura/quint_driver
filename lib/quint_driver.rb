@@ -254,9 +254,8 @@ module QuintDriver
     # @rbs frames: frames?
     # @rbs return: frames
     def self.outside(frames)
-      # Every caller passes the frames of a raised error or caller_locations;
-      # RBS allows nil for an error never raised.
-      frames = frames #: frames
+      # A driver exception may expose neither locations nor a string backtrace.
+      return [] unless frames
       kept = frames.reject { _1.to_s.start_with?(*@hidden, "<internal:") }
       kept = frames if kept.empty?
       RUBY_VERSION >= "3.4" ? kept : kept.map(&:to_s)
@@ -289,10 +288,10 @@ module QuintDriver
     # own, such as one raised with a backtrace of strings, names none.
     #
     # @rbs error: Exception
-    # @rbs return: String?
+    # @rbs return: String
     def self.raised_in(error)
-      frames = error.backtrace_locations or return
-      frame = frames.take_while { !library?(_1, QUINT_DRIVER) }.find { !library?(_1, *LIBRARIES) }
+      frames = error.backtrace_locations or return ""
+      frame = frames.take_while { !library?(_1, QUINT_DRIVER) }.find { _1.path && !library?(_1, *LIBRARIES) }
       return "raised in: no frame of the project; every frame is in a gem, in Ruby's library, or in quint_driver\n" unless frame
 
       "raised in: #{relative(frame.to_s)}\n"
@@ -308,10 +307,7 @@ module QuintDriver
     def self.relative(path) = path.delete_prefix(STARTED_IN)
     STARTED_IN = File.join(Dir.pwd, "") #: String
 
-    QUINT_DRIVER = File.join(
-      __dir__, #: String
-      "quint_driver"
-    ) #: String
+    QUINT_DRIVER = File.join(__dir__ || File.dirname(__FILE__), "quint_driver") #: String
 
     # @rbs self.@hidden: Array[String]
     @hidden = [ QUINT_DRIVER ]
@@ -331,9 +327,7 @@ module QuintDriver
     # @rbs *prefixes: String
     # @rbs return: bool
     def self.library?(frame, *prefixes)
-      # A frame of a backtrace always has a path; RBS allows nil for a
-      # Location built by hand.
-      path = frame.path #: String
+      path = frame.path or return false
       path.start_with?(*prefixes)
     end
 
@@ -350,7 +344,7 @@ module QuintDriver
     def self.show(value)
       case value
       when Set then "{#{value.map { show(_1) }.sort.join(', ')}}"
-      when Hash then "{#{value.map { |k, v| [ show(k), show(v) ] }.sort.map { "#{_1} => #{_2}" }.join(', ')}}"
+      when Hash then "{#{value.map { |k, v| [ show(k), show(v) ] }.sort.map { _1.join(' => ') }.join(', ')}}"
       when Array then "[#{value.map { show(_1) }.join(', ')}]"
       else value.inspect
       end

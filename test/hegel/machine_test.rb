@@ -1,9 +1,22 @@
 require_relative "../test_helper"
+require "open3"
 require "quint_driver/hegel"
 require "stringio"
 require "tmpdir"
 
 class MachineTest < Minitest::Test
+  def test_the_adapter_loads_even_if_run_has_no_ruby_source_location
+    output, status = Open3.capture2e(RbConfig.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", <<~RUBY)
+      require "hegel"
+      # An alias of a native method has no Ruby source location.
+      Hegel::Stateful.singleton_class.alias_method :run, :object_id
+      abort if Hegel::Stateful.method(:run).source_location
+      require "quint_driver/hegel"
+      abort unless QuintDriver.respond_to?(:machine)
+    RUBY
+    assert status.success?, output
+  end
+
   SETTINGS = { test_cases: 100, seed: 1, suppress_health_check: %i[filter_too_much too_slow] }.freeze
   GEM_FRAME = /\A#{Regexp.escape(File.expand_path("../../lib", __dir__))}\//
   HEGEL_FRAME = /\A#{Regexp.escape(File.dirname(Hegel::Stateful.method(:run).source_location.first))}/

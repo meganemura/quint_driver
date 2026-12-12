@@ -196,11 +196,11 @@ module QuintDriver
         none = {} #: Hash[String, plain]
         return Hash.new(none) if names.empty?
 
-        { "observe" => observe, "invariants" => invariants }.each do |argument, named|
-          Agreement.refuse "quint: #{argument} needs spec:, the Spec that evaluates #{named.join(', ')}" if named.any? && !spec
+        unless spec
+          argument = observe.any? ? "observe" : "invariants"
+          named = observe.any? ? observe : invariants
+          Agreement.refuse "quint: #{argument} needs spec:, the Spec that evaluates #{named.join(', ')}"
         end
-        # The loop above refused a nil spec, as names is not empty.
-        spec = spec #: Spec
         spec.observable!(observe)
         spec.predicates!(invariants, "invariants")
         model = spec.model(nil)
