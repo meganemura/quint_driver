@@ -100,7 +100,8 @@ module QuintDriver
     # @rbs picks: picks
     # @rbs return: Hash[String, value]
     def step(action, picks)
-      args = if action == "init" then [] #: Array[value]
+      args = if action == "init"
+               [] #: Array[value]
              else
                # Quint names a move after step itself when step is one action,
                # or a nondet pick, that no `any` wraps.
