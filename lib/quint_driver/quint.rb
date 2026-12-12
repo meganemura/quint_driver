@@ -113,10 +113,7 @@ module QuintDriver
       Dir.mktmpdir("quint") do |dir|
         refuse_unfound = runnable!(path, main:, step:, reach:, violate:)
         evaluator = self.evaluator if backend == "rust"
-        input = evaluator_input(path, traces:, max_steps:, seed:, main:, step:, reach:, violate:) if evaluator
-        if input
-          # There is input only when there is an evaluator.
-          evaluator = evaluator #: String
+        if evaluator && (input = evaluator_input(path, traces:, max_steps:, seed:, main:, step:, reach:, violate:))
           write_traces(evaluator, input, dir)
         else
           arguments = [ "run", path, "--mbt", "--backend", backend, "--max-steps", max_steps, "--max-samples", traces,
@@ -499,15 +496,19 @@ module QuintDriver
         ir = compile(path, main:)
         declarations = ir.fetch("modules").find { _1["name"] == ir["main"] }.fetch("declarations")
         kinds = declarations.select { _1["name"] }.to_h { [ _1["name"], kind_of(_1, ir.fetch("types")) ] }
-        wanted = { "step" => [ step, "an action" ], "reach" => [ reach, "a predicate" ], "violate" => [ violate, "a predicate" ] } #: Hash[String, [String?, String]]
+        wanted = { "step" => [ step, "an action" ] } #: Hash[String, [String, String]]
+        wanted["reach"] = [ reach, "a predicate" ] if reach
+        wanted["violate"] = [ violate, "a predicate" ] if violate
         wanted.each do |argument, (name, kind)|
           misnamed(argument, name, "#{kinds[name]} of #{ir['main']}", kind, kinds) if kinds.key?(name) && kinds[name] != kind
         end
         lambda do |output|
           unfound = output[/\[QNT404\] Name '(.+)' not found/, 1]
           Agreement.refuse(without_init(ir["main"])) if unfound == "init"
-          argument, (name, kind) = wanted.find { |_, (wanted_name)| wanted_name == unfound } if unfound
-          misnamed(argument, name, "which #{ir['main']} neither declares nor imports", kind, kinds) if argument
+          if unfound && (missing = wanted.find { |_, (wanted_name)| wanted_name == unfound })
+            argument, (_, kind) = missing
+            misnamed(argument, unfound, "which #{ir['main']} neither declares nor imports", kind, kinds)
+          end
         end
       end
 
@@ -516,7 +517,7 @@ module QuintDriver
       # the module, so the message lists the names that fit.
       #
       # @rbs argument: String
-      # @rbs name: String?
+      # @rbs name: String
       # @rbs what: String
       # @rbs kind: String
       # @rbs kinds: Hash[String, String]
@@ -638,8 +639,7 @@ module QuintDriver
           table[(id += 1).to_s] = definition
           { "id" => id, "kind" => "name", "name" => action }
         end
-        invariant = if reach || violate
-                      name = reach || violate #: String
+        invariant = if (name = reach || violate)
                       table[(id += 1).to_s] = declarations.find { _1["kind"] == "def" && _1["name"] == name } || return
                       reach ? { id: id + 1, kind: "app", opcode: "not", args: [ { id:, kind: "name", name: } ] } : { id:, kind: "name", name: }
                     else

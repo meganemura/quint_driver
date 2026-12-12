@@ -33,7 +33,7 @@ module QuintDriver
     # @rbs path: String
     # @rbs main: String
     # @rbs return: void
-    def initialize(path, main: File.basename(path.to_s, ".qnt"))
+    def initialize(path, main: File.basename(path, ".qnt"))
       ir = Quint.compile(path, main:)
       declarations = ir.fetch("modules").find { _1["name"] == main }.fetch("declarations")
       ir = Quint.compile(path, main:, flat: true) if declarations.any? { %w[import instance export].include?(_1["kind"]) }

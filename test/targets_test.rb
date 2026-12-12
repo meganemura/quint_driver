@@ -55,6 +55,23 @@ class TargetsTest < Minitest::Test
     end
   end
 
+  def test_masking_multibyte_tokens_preserves_the_byte_offset_of_a_path_call
+    Dir.mktmpdir do |app|
+      write(app, "lib/order.rb", <<~RUBY.chomp)
+        # 注文.delete_all
+        note = <<~TEXT
+          棚.update_all
+        TEXT
+        label = "棚"; store.post("/order")
+        __END__
+        store.delete_all
+      RUBY
+
+      hits = QuintDriver::Targets.scan(app).map { [ _1.kind, _1.line ] }
+      assert_equal [ [ "outside", 5 ] ], hits
+    end
+  end
+
   # Comments, strings, heredocs, regexps and =begin blocks hold words such
   # as save and rescue that are no code, and a save the line itself reads is
   # checked.

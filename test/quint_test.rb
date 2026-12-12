@@ -178,6 +178,19 @@ class QuintTest < Minitest::Test
     assert_equal({ traces: 5, violated: nil }, reach.to_h.slice(:traces, :violated))
   end
 
+  def test_an_imported_step_and_predicate_fall_back_to_quint_run
+    # The unflattened module has no local action to send to the evaluator.
+    # Only quint run can resolve the imported names here.
+    actions = []
+    with_env("QUINT_EVALUATOR" => "/nonexistent/quint_evaluator") do
+      QuintDriver::Quint.simulate(KINDS, main: "uses_base", step: "base_step", reach: "started",
+                                  traces: 1, max_steps: 2, seed: "1") do |path|
+        actions = QuintDriver::Trace.steps(path).map(&:action)
+      end
+    end
+    assert_equal %w[init base_step], actions
+  end
+
   # A run too short to try every action says which ones it never took.
   def test_a_simulation_counts_the_steps_of_each_action_and_names_the_actions_no_trace_took
     taken = Hash.new(0)

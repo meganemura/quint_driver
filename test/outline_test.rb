@@ -1,11 +1,34 @@
 require_relative "test_helper"
 require "open3"
 require "rbconfig"
+require "tmpdir"
 
 class OutlineTest < Minitest::Test
   COMMAND = File.expand_path("../exe/quint_driver", __dir__)
   DEPOT = File.expand_path("fixture/depot/spec/quint/depot.qnt", __dir__)
   ANONYMOUS = File.expand_path("anonymous.qnt", __dir__)
+
+  def test_the_file_name_selects_the_module_with_one_case_and_two_cases
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "choices.qnt")
+      File.write(path, <<~QUINT)
+        module choices {
+          type Singleton = | Only
+          type Answer = Yes | No
+          var single: Singleton
+          var answer: Answer
+          action init = all { single' = Only, answer' = Yes }
+          action selectAnswer = all { single' = single, answer' = No }
+          action step = any { selectAnswer }
+        }
+      QUINT
+
+      output = QuintDriver::Spec.new(path).outline
+      assert_includes output, "class ChoicesDriver"
+      assert_includes output, '"single" => nil, # "Only"'
+      assert_includes output, '"answer" => nil, # "Yes" or "No"'
+    end
+  end
 
   def test_the_outline_lists_each_action_with_its_picks_and_each_variable_with_its_shape
     output, status = Open3.capture2e(RbConfig.ruby, COMMAND, "outline", DEPOT)

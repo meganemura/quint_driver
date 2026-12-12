@@ -83,7 +83,7 @@ module QuintDriver
           empty ? field["fieldName"].dump : "[#{field['fieldName'].dump}, #{shape(field['fieldType'], seen)}]"
         end #: Array[String]
         # A sum type has at least one case.
-        each.size > 1 ? "#{each.take(each.size - 1).join(', ')} or #{each.last}" : each.first #: String
+        each.size > 1 ? "#{each.take(each.size - 1).join(', ')} or #{each.last}" : each.fetch(0)
       end
   end
 end

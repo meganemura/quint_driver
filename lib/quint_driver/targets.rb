@@ -190,9 +190,10 @@ module QuintDriver
         Prism.lex(source).value.each do |token, _|
           next unless %i[COMMENT EMBDOC_BEGIN EMBDOC_LINE EMBDOC_END STRING_CONTENT HEREDOC_END __END__].include?(token.type)
 
-          range = token.location.start_offset...token.location.end_offset
-          blanked = code[range] #: String
-          code[range] = blanked.gsub(/[^\n]/n, " ")
+          # Prism's offsets count bytes. Blank each byte of the original token
+          # so later calls keep their offsets even after multibyte text.
+          location = token.location
+          code[location.start_offset...location.end_offset] = location.slice.b.gsub(/[^\n]/n, " ")
         end
         [ source.lines(chomp: true), code.force_encoding("UTF-8").scrub.lines(chomp: true), defs(Prism.parse(source).value) ]
       end

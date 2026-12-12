@@ -269,12 +269,12 @@ module QuintDriver
     # the module, so the message lists the names that fit.
     #
     # @rbs argument: String
-    # @rbs name: String?
+    # @rbs name: String
     # @rbs what: String
     # @rbs kind: String
     # @rbs kinds: Hash[String, String]
     # @rbs return: bot
-    private def self.misnamed: (String argument, String? name, String what, String kind, Hash[String, String] kinds) -> bot
+    private def self.misnamed: (String argument, String name, String what, String kind, Hash[String, String] kinds) -> bot
 
     # Quint's own --init could name another action, but a trace names its
     # first step after that action, the model and the machine step through
