@@ -364,14 +364,14 @@ rspec ./box_office_spec.rb:20 # BoxOffice sells tickets the way tickets.qnt says
 ```ruby
 # Gemfile
 gem "quint_driver"
-gem "hegeltest", "= 0.5.1" # Hegel アダプターを使うときだけ。0.5.2 でも動くので、アプリの指定はそのままでよい
+gem "hegeltest", "= 0.5.8" # Hegel アダプターを使うときだけ。0.5.1 でも動くので、アプリの指定はそのままでよい
 ```
 
 トレース再生とモデルは `require "quint_driver"` で読み込みます。
 ほかの gem は要りません。
 
 Hegel アダプターは `require "quint_driver/hegel"` で読み込みます。
-このアダプターのテストは、リポジトリが固定している hegeltest 0.5.1 と、0.5.2 の両方で通ります。
+このアダプターのテストは、リポジトリが固定している hegeltest 0.5.8 と、0.5.1 の両方で通ります。
 アプリがすでにどちらかを指定しているなら、その行はそのままにしてください。
 hegeltest は Ruby 3.4 以降を必要とします。
 この gem は hegeltest に依存しないので、自分の Gemfile に追加してください。

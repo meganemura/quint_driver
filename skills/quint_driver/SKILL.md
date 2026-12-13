@@ -21,7 +21,7 @@ export QUINT=quint
 ```ruby
 # Gemfile
 gem "quint_driver"
-gem "hegeltest", "= 0.5.1" # only for step 5; 0.5.2 works too, so keep an app's own pin
+gem "hegeltest", "= 0.5.8" # only for step 5; 0.5.1 works too, so keep an app's own pin
 ```
 
 Every step needs Ruby 3.4 or later. Steps 1 to 4 need no other gem. Step 5 needs hegeltest. Without `QUINT`, the gem runs `npx --yes @informalsystems/quint@0.33.0`. The gem reads `QUINT` each time it runs quint.
