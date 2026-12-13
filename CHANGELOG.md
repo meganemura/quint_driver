@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- The gem needs Ruby 3.4 or later. Ruby 3.3 is no longer supported.
 - `replay_steps` reads the printable Unicode strings a failure prints, including escaped quotes and backslashes. An unterminated string raises `ArgumentError` like other malformed picks.
 - A driver error with no backtrace or a frame without a path still reports the failing step. The Hegel adapter also loads when the runner has no Ruby source location.
 - The RBS manifest loads Prism signatures. The optional Hegel adapter can be type-checked alongside the core API without installing hegeltest.

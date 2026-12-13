@@ -80,7 +80,7 @@ jobs:
       - name: Report gaps between the types and the code
         run: bundle exec typegap || [ $? -eq 1 ]
 
-  # Trace replay and the model on the core's floor, with no hegeltest installed.
+  # Trace replay and the model on the floor Ruby, with no hegeltest installed.
   # The types group holds Steep, which only the types job runs.
   core:
     runs-on: ubuntu-latest
@@ -93,7 +93,7 @@ jobs:
           persist-credentials: false
       - uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
         with:
-          ruby-version: "3.3"
+          ruby-version: "3.4"
           bundler-cache: true
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:

@@ -24,7 +24,7 @@ bundle install
 npm install --global @informalsystems/quint@0.33.0
 ```
 
-quint_driver には Ruby 3.3 以降が必要です。
+quint_driver には Ruby 3.4 以降が必要です。
 この gem は `QUINT` が指す `quint` コマンドを呼ぶので、下の実行では `QUINT=quint` を指定します。
 シェルのプロファイルに `export QUINT=quint` を書けば、指定を省けます。
 `QUINT` の指定がなければ `npx --yes @informalsystems/quint@0.33.0` を実行します。
@@ -368,7 +368,7 @@ gem "hegeltest", "= 0.5.1" # Hegel アダプターを使うときだけ。0.5.2 
 ```
 
 トレース再生とモデルは `require "quint_driver"` で読み込みます。
-必要なのは Ruby 3.3 以降だけで、ほかの gem は要りません。
+ほかの gem は要りません。
 
 Hegel アダプターは `require "quint_driver/hegel"` で読み込みます。
 このアダプターのテストは、リポジトリが固定している hegeltest 0.5.1 と、0.5.2 の両方で通ります。
