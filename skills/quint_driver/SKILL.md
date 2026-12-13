@@ -21,10 +21,10 @@ export QUINT=quint
 ```ruby
 # Gemfile
 gem "quint_driver"
-gem "hegeltest", "= 0.5.1" # only for step 5; 0.5.2 works too, so keep an app's own pin
+gem "hegeltest", "= 0.5.8" # only for step 5; 0.5.1 works too, so keep an app's own pin
 ```
 
-Steps 1 to 4 need Ruby 3.3 or later and no other gem. Step 5 needs hegeltest, which needs Ruby 3.4 or later. Without `QUINT`, the gem runs `npx --yes @informalsystems/quint@0.33.0`. The gem reads `QUINT` each time it runs quint.
+Every step needs Ruby 3.4 or later. Steps 1 to 4 need no other gem. Step 5 needs hegeltest. Without `QUINT`, the gem runs `npx --yes @informalsystems/quint@0.33.0`. The gem reads `QUINT` each time it runs quint.
 
 The first `quint run` downloads the Rust evaluator into `~/.quint/rust-evaluator-v0.7.0/`. When the network blocks api.github.com, download it from the release instead. Pick the target of your machine, such as `x86_64-unknown-linux-gnu` or `aarch64-apple-darwin`:
 

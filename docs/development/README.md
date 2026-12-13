@@ -10,7 +10,7 @@ bundle exec bin/test    # Minitest
 bundle exec rspec       # RSpec
 ```
 
-The Hegel tests are under `test/hegel/` and `spec/hegel/`. On Ruby 3.3, leave out hegeltest and Steep, and run the rest:
+The Hegel tests are under `test/hegel/` and `spec/hegel/`. To check that the core runs without them, leave out hegeltest and Steep, and run the rest:
 
 ```sh
 BUNDLE_WITHOUT=hegel:types bundle install

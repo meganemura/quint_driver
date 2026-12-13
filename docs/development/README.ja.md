@@ -11,7 +11,7 @@ bundle exec rspec       # RSpec
 ```
 
 Hegel のテストは `test/hegel/` と `spec/hegel/` にあります。
-Ruby 3.3 では hegeltest と Steep を除き、残りを動かします。
+コアがそれらなしで動くことを確かめるときは、hegeltest と Steep を除き、残りを動かします。
 
 ```sh
 BUNDLE_WITHOUT=hegel:types bundle install

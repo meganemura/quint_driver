@@ -22,7 +22,7 @@ bundle install
 npm install --global @informalsystems/quint@0.33.0
 ```
 
-quint_driver needs Ruby 3.3 or later. It calls the `quint` command that `QUINT` names, so the run below sets `QUINT=quint`; put `export QUINT=quint` in your shell profile to leave it out. Without `QUINT`, the gem runs `npx --yes @informalsystems/quint@0.33.0`, which downloads quint (43 MB) on its first run and starts node once more on every run. The first quint run also downloads quint's Rust evaluator from GitHub into `~/.quint`. When your network blocks that download, the [skill](skills/quint_driver/SKILL.md#install) shows how to fetch it by hand.
+quint_driver needs Ruby 3.4 or later. It calls the `quint` command that `QUINT` names, so the run below sets `QUINT=quint`; put `export QUINT=quint` in your shell profile to leave it out. Without `QUINT`, the gem runs `npx --yes @informalsystems/quint@0.33.0`, which downloads quint (43 MB) on its first run and starts node once more on every run. The first quint run also downloads quint's Rust evaluator from GitHub into `~/.quint`. When your network blocks that download, the [skill](skills/quint_driver/SKILL.md#install) shows how to fetch it by hand.
 
 ### Pick a first model
 
@@ -324,12 +324,12 @@ The spec is read from Quint's JSON IR and evaluated inside the Ruby process, so 
 ```ruby
 # Gemfile
 gem "quint_driver"
-gem "hegeltest", "= 0.5.1" # only for the Hegel adapter; 0.5.2 works too, so keep an app's own pin
+gem "hegeltest", "= 0.5.8" # only for the Hegel adapter; 0.5.1 works too, so keep an app's own pin
 ```
 
-Trace replay and the model load with `require "quint_driver"`. They need Ruby 3.3 or later and no other gem.
+Trace replay and the model load with `require "quint_driver"`. They need no other gem.
 
-The Hegel adapter loads with `require "quint_driver/hegel"`. Its tests pass on hegeltest 0.5.1, which the repository pins, and on 0.5.2, so an app that already pins one of the two keeps its own line. hegeltest needs Ruby 3.4 or later. The gem does not depend on hegeltest, so add it to your own Gemfile.
+The Hegel adapter loads with `require "quint_driver/hegel"`. Its tests pass on hegeltest 0.5.8, which the repository pins, and on 0.5.1, so an app that already pins one of the two keeps its own line. hegeltest needs Ruby 3.4 or later. The gem does not depend on hegeltest, so add it to your own Gemfile.
 
 The gem calls the `quint` command line that `QUINT` names, as the [quick start](#add-the-gem) shows. Without `QUINT`, the gem runs `npx --yes @informalsystems/quint@0.33.0`. When npx cannot fetch quint, for example offline, the gem raises `QuintDriver::QuintFailed` that says so and asks you to set `QUINT`.
 
